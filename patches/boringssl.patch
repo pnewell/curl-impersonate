@@ -226,7 +226,7 @@ index 6b3bb4506..58980e765 100644
  #if defined(__cplusplus)
  } /* extern C */
 diff --git a/include/openssl/ssl.h b/include/openssl/ssl.h
-index 5c6d17ad2..7cbeba838 100644
+index 5c6d17ad2..27269b742 100644
 --- a/include/openssl/ssl.h
 +++ b/include/openssl/ssl.h
 @@ -1732,6 +1732,18 @@ OPENSSL_EXPORT int SSL_CTX_set_strict_cipher_list(SSL_CTX *ctx,
@@ -270,7 +270,7 @@ index 5c6d17ad2..7cbeba838 100644
  // SSL_max_seal_overhead returns the maximum overhead, in bytes, of sealing a
  // record with `ssl`.
  OPENSSL_EXPORT size_t SSL_max_seal_overhead(const SSL *ssl);
-@@ -5863,6 +5883,33 @@ OPENSSL_EXPORT int SSL_CTX_set1_sigalgs_list(SSL_CTX *ctx, const char *str);
+@@ -5863,6 +5883,39 @@ OPENSSL_EXPORT int SSL_CTX_set1_sigalgs_list(SSL_CTX *ctx, const char *str);
  // more convenient to codesearch for specific algorithm values.
  OPENSSL_EXPORT int SSL_set1_sigalgs_list(SSL *ssl, const char *str);
  
@@ -299,12 +299,18 @@ index 5c6d17ad2..7cbeba838 100644
 +// send three key shares.
 +OPENSSL_EXPORT void SSL_CTX_set_key_shares_limit(SSL_CTX *ctx, uint8_t limit);
 +
++// curl-impersonate: SSL_CTX_set_ech_grease_firefox makes ECH GREASE match
++// Firefox's NSS: the AEAD is picked at random per connection between
++// AES-128-GCM and ChaCha20-Poly1305, and the payload is sized from the
++// ClientHello as NSS sizes it, with NSS's maximum name length of 100.
++OPENSSL_EXPORT void SSL_CTX_set_ech_grease_firefox(SSL_CTX *ctx, int enabled);
++
 +
 +
  #define SSL_set_app_data(s, arg) (SSL_set_ex_data(s, 0, (char *)(arg)))
  #define SSL_get_app_data(s) (SSL_get_ex_data(s, 0))
  #define SSL_SESSION_set_app_data(s, a) \
-@@ -6238,6 +6285,8 @@ OPENSSL_EXPORT int SSL_CTX_set_tlsext_status_arg(SSL_CTX *ctx, void *arg);
+@@ -6238,6 +6291,8 @@ OPENSSL_EXPORT int SSL_CTX_set_tlsext_status_arg(SSL_CTX *ctx, void *arg);
  #define SSL_CURVE_SECP384R1 SSL_GROUP_SECP384R1
  #define SSL_CURVE_SECP521R1 SSL_GROUP_SECP521R1
  #define SSL_CURVE_X25519 SSL_GROUP_X25519
@@ -396,6 +402,126 @@ index f4b348481..afb56f59b 100644
  #define TLS1_3_RFC_AES_128_GCM_SHA256 "TLS_AES_128_GCM_SHA256"
  #define TLS1_3_RFC_AES_256_GCM_SHA384 "TLS_AES_256_GCM_SHA384"
  #define TLS1_3_RFC_CHACHA20_POLY1305_SHA256 "TLS_CHACHA20_POLY1305_SHA256"
+diff --git a/ssl/encrypted_client_hello.cc b/ssl/encrypted_client_hello.cc
+index 46ba196f1..b1aa738cb 100644
+--- a/ssl/encrypted_client_hello.cc
++++ b/ssl/encrypted_client_hello.cc
+@@ -741,6 +741,11 @@ static bool setup_ech_grease(SSL_HANDSHAKE *hs) {
+                               : EVP_has_aes_hardware();
+   const EVP_HPKE_AEAD *aead =
+       has_aes_hw ? EVP_hpke_aes_128_gcm() : EVP_hpke_chacha20_poly1305();
++  if (hs->config->ech_grease_firefox) {
++    uint8_t coin;
++    RAND_bytes(&coin, 1);
++    aead = (coin & 1) ? EVP_hpke_aes_128_gcm() : EVP_hpke_chacha20_poly1305();
++  }
+   static_assert(ssl_grease_ech_config_id < sizeof(hs->grease_seed),
+                 "hs->grease_seed is too small");
+   uint8_t config_id = hs->grease_seed[ssl_grease_ech_config_id];
+@@ -783,6 +788,103 @@ static bool setup_ech_grease(SSL_HANDSHAKE *hs) {
+   return true;
+ }
+ 
++static bool is_tls12_only_extension_for_nss(uint16_t type) {
++  switch (type) {
++    case TLSEXT_TYPE_ec_point_formats:
++    case TLSEXT_TYPE_extended_master_secret:
++    case TLSEXT_TYPE_session_ticket:
++    case 46:  // NSS's ticket_early_data_info
++    case TLSEXT_TYPE_renegotiate:
++      return true;
++    default:
++      return false;
++  }
++}
++
++// This follows NSS's tls13_MaybeGreaseEch, tls13_EncodeClientHelloInner and
++// tls13_PadChInner.
++bool ssl_resize_ech_grease_like_nss(SSL_HANDSHAKE *hs,
++                                    Span<const uint8_t> client_hello) {
++  static const size_t kNssMaxNameLen = 100;
++  CBS ch(client_hello), session_id, cipher_suites, compression, extensions;
++  if (!CBS_skip(&ch, 2 + SSL3_RANDOM_SIZE) ||
++      !CBS_get_u8_length_prefixed(&ch, &session_id) ||
++      !CBS_get_u16_length_prefixed(&ch, &cipher_suites) ||
++      !CBS_get_u8_length_prefixed(&ch, &compression) ||
++      !CBS_get_u16_length_prefixed(&ch, &extensions)) {
++    OPENSSL_PUT_ERROR(SSL, ERR_R_INTERNAL_ERROR);
++    return false;
++  }
++
++  size_t inner_len = 2 + SSL3_RANDOM_SIZE + 1 + 2 + CBS_len(&cipher_suites) +
++                     1 + CBS_len(&compression) + 2;
++  size_t extensions_len = 4 + 1;
++  size_t compressed = 0;
++  while (CBS_len(&extensions) != 0) {
++    uint16_t type;
++    CBS body;
++    if (!CBS_get_u16(&extensions, &type) ||
++        !CBS_get_u16_length_prefixed(&extensions, &body)) {
++      OPENSSL_PUT_ERROR(SSL, ERR_R_INTERNAL_ERROR);
++      return false;
++    }
++    if (type == TLSEXT_TYPE_encrypted_client_hello ||
++        type == TLSEXT_TYPE_padding || is_tls12_only_extension_for_nss(type)) {
++      continue;
++    }
++    if (type == TLSEXT_TYPE_server_name ||
++        type == TLSEXT_TYPE_pre_shared_key) {
++      extensions_len += 4 + CBS_len(&body);
++    } else if (type == TLSEXT_TYPE_supported_versions) {
++      bool has_grease = false;
++      CBS versions;
++      uint16_t version;
++      if (CBS_get_u8_length_prefixed(&body, &versions)) {
++        while (CBS_get_u16(&versions, &version)) {
++          has_grease |= (version & 0x0f0f) == 0x0a0a;
++        }
++      }
++      extensions_len += 4 + 1 + 2 + (has_grease ? 2 : 0);
++    } else {
++      compressed++;
++    }
++  }
++  if (compressed != 0) {
++    extensions_len += 4 + 1 + 2 * compressed;
++  }
++  inner_len += extensions_len;
++
++  size_t name_len = hs->ssl->hostname ? strlen(hs->ssl->hostname.get()) : 0;
++  size_t padded = inner_len + (name_len < kNssMaxNameLen
++                                   ? kNssMaxNameLen - name_len
++                                   : 0);
++  padded += 31 - ((padded - 1) % 32);
++
++  CBS outer(hs->ech_client_outer), enc, payload;
++  uint16_t kdf_id, aead_id;
++  uint8_t config_id;
++  if (!CBS_get_u16(&outer, &kdf_id) || !CBS_get_u16(&outer, &aead_id) ||
++      !CBS_get_u8(&outer, &config_id) ||
++      !CBS_get_u16_length_prefixed(&outer, &enc) ||
++      !CBS_get_u16_length_prefixed(&outer, &payload)) {
++    OPENSSL_PUT_ERROR(SSL, ERR_R_INTERNAL_ERROR);
++    return false;
++  }
++  const size_t payload_len = padded + 16;
++  bssl::ScopedCBB cbb;
++  CBB enc_cbb, payload_cbb;
++  uint8_t *payload_bytes;
++  return CBB_init(cbb.get(), 64 + payload_len) &&
++         CBB_add_u16(cbb.get(), kdf_id) && CBB_add_u16(cbb.get(), aead_id) &&
++         CBB_add_u8(cbb.get(), config_id) &&
++         CBB_add_u16_length_prefixed(cbb.get(), &enc_cbb) &&
++         CBB_add_bytes(&enc_cbb, CBS_data(&enc), CBS_len(&enc)) &&
++         CBB_add_u16_length_prefixed(cbb.get(), &payload_cbb) &&
++         CBB_add_space(&payload_cbb, &payload_bytes, payload_len) &&
++         RAND_bytes(payload_bytes, payload_len) &&
++         CBBFinishArray(cbb.get(), &hs->ech_client_outer);
++}
++
+ bool ssl_encrypt_client_hello(SSL_HANDSHAKE *hs, Span<const uint8_t> enc) {
+   SSLImpl *const ssl = hs->ssl;
+   if (!hs->selected_ech_config) {
 diff --git a/ssl/extensions.cc b/ssl/extensions.cc
 index 022714a3f..a98640f9e 100644
 --- a/ssl/extensions.cc
@@ -706,7 +832,7 @@ index 022714a3f..a98640f9e 100644
      if (!kExtensions[i].add_clienthello(hs, &extensions, &extensions, type)) {
        OPENSSL_PUT_ERROR(SSL, SSL_R_ERROR_ADDING_EXTENSION);
 diff --git a/ssl/handshake_client.cc b/ssl/handshake_client.cc
-index a4a53cda6..828ce83db 100644
+index a4a53cda6..0ab303935 100644
 --- a/ssl/handshake_client.cc
 +++ b/ssl/handshake_client.cc
 @@ -26,6 +26,8 @@
@@ -737,12 +863,12 @@ index a4a53cda6..828ce83db 100644
 +        TLS1_3_CK_AES_256_GCM_SHA384 & 0xffff,
 +        TLS1_3_CK_AES_128_GCM_SHA256 & 0xffff,
 +    };
++
++#define TLS13_CIPHER_LEN 74
  
 -    const bool has_aes_hw = ssl->config->aes_hw_override
 -                                ? ssl->config->aes_hw_override_value
 -                                : EVP_has_aes_hardware();
-+#define TLS13_CIPHER_LEN 74
-+
 +    const char *order = hs->config->cipher_order.get();
 +    // printf("CIPHER ORDER IS %s\n", order);
 +
@@ -770,7 +896,27 @@ index a4a53cda6..828ce83db 100644
  
      for (auto cipher : ciphers) {
        if (!ssl_add_tls13_cipher(&child, cipher,
-@@ -444,6 +475,7 @@ static enum ssl_hs_wait_t do_start_connect(SSL_HANDSHAKE *hs) {
+@@ -224,6 +255,19 @@ bool ssl_add_client_hello(SSL_HANDSHAKE *hs) {
+                                      ? ssl_client_hello_outer
+                                      : ssl_client_hello_unencrypted;
+   Array<uint8_t> msg;
++  if (type == ssl_client_hello_unencrypted && hs->config->ech_grease_firefox &&
++      !hs->ech_client_outer.empty() && !ssl->s3->used_hello_retry_request) {
++    ScopedCBB sizing;
++    if (!CBB_init(sizing.get(), 512) ||
++        !ssl_write_client_hello_without_extensions(hs, sizing.get(), type,
++                                                   /*empty_session_id=*/false) ||
++        !ssl_add_clienthello_tlsext(hs, sizing.get(), /*out_encoded=*/nullptr,
++                                    type) ||
++        !ssl_resize_ech_grease_like_nss(
++            hs, Span(CBB_data(sizing.get()), CBB_len(sizing.get())))) {
++      return false;
++    }
++  }
+   if (!ssl->method->init_message(ssl, cbb.get(), &body, SSL3_MT_CLIENT_HELLO) ||
+       !ssl_write_client_hello_without_extensions(hs, &body, type,
+                                                  /*empty_session_id=*/false) ||
+@@ -444,6 +488,7 @@ static enum ssl_hs_wait_t do_start_connect(SSL_HANDSHAKE *hs) {
    ssl_setup_client_certificate_type(hs);
    if (!ssl_setup_pre_shared_keys(hs) ||  //
        !ssl_setup_key_shares(hs, /*override_group_id=*/0) ||
@@ -778,7 +924,7 @@ index a4a53cda6..828ce83db 100644
        !ssl_setup_extension_permutation(hs) ||
        !ssl_encrypt_client_hello(hs, Span(ech_enc, ech_enc_len)) ||
        !ssl_add_client_hello(hs)) {
-@@ -1051,7 +1083,28 @@ static enum ssl_hs_wait_t do_read_server_key_exchange(SSL_HANDSHAKE *hs) {
+@@ -1051,7 +1096,28 @@ static enum ssl_hs_wait_t do_read_server_key_exchange(SSL_HANDSHAKE *hs) {
      hs->peer_psk_identity_hint.reset(raw);
    }
  
@@ -808,7 +954,7 @@ index a4a53cda6..828ce83db 100644
      // Parse the server parameters.
      uint8_t group_type;
      uint16_t group_id;
-@@ -1405,7 +1458,9 @@ static enum ssl_hs_wait_t do_send_client_key_exchange(SSL_HANDSHAKE *hs) {
+@@ -1405,7 +1471,9 @@ static enum ssl_hs_wait_t do_send_client_key_exchange(SSL_HANDSHAKE *hs) {
      ssl_key_usage_t intended_use = (alg_k & SSL_kRSA)
                                         ? key_usage_encipherment
                                         : key_usage_digital_signature;
@@ -819,7 +965,7 @@ index a4a53cda6..828ce83db 100644
        return ssl_hs_error;
      }
    }
-@@ -1474,6 +1529,72 @@ static enum ssl_hs_wait_t do_send_client_key_exchange(SSL_HANDSHAKE *hs) {
+@@ -1474,6 +1542,72 @@ static enum ssl_hs_wait_t do_send_client_key_exchange(SSL_HANDSHAKE *hs) {
          !CBB_flush(&body)) {
        return ssl_hs_error;
      }
@@ -893,7 +1039,7 @@ index a4a53cda6..828ce83db 100644
      CBB child;
      if (!CBB_add_u8_length_prefixed(&body, &child)) {
 diff --git a/ssl/internal.h b/ssl/internal.h
-index 30b2269ad..a60564a6e 100644
+index 30b2269ad..3e658f9e6 100644
 --- a/ssl/internal.h
 +++ b/ssl/internal.h
 @@ -217,10 +217,11 @@ BSSL_NAMESPACE_BEGIN
@@ -931,7 +1077,19 @@ index 30b2269ad..a60564a6e 100644
  
  // DefaultSupportedGroupIds returns the list of IDs for the default groups that
  // are supported when the caller hasn't explicitly configured supported groups.
-@@ -1910,6 +1912,9 @@ struct SSL_HANDSHAKE {
+@@ -1418,6 +1420,11 @@ size_t ssl_ech_extension_body_length(const EVP_HPKE_AEAD *aead, size_t enc_len,
+ // must already be computed.
+ bool ssl_encrypt_client_hello(SSL_HANDSHAKE *hs, Span<const uint8_t> enc);
+ 
++// curl-impersonate: ssl_resize_ech_grease_like_nss resizes the GREASE ECH
++// payload for `client_hello`, a ClientHello body without its message header.
++bool ssl_resize_ech_grease_like_nss(SSL_HANDSHAKE *hs,
++                                    Span<const uint8_t> client_hello);
++
+ 
+ // Credentials.
+ 
+@@ -1910,6 +1917,9 @@ struct SSL_HANDSHAKE {
    // delegated credentials.
    Array<uint16_t> peer_delegated_credential_sigalgs;
  
@@ -941,7 +1099,7 @@ index 30b2269ad..a60564a6e 100644
    // peer_key is the peer's ECDH key for a TLS 1.2 client.
    Array<uint8_t> peer_key;
  
-@@ -2222,9 +2227,18 @@ UniquePtr<SSL_SESSION> tls13_create_session_with_ticket(SSLImpl *ssl,
+@@ -2222,9 +2232,18 @@ UniquePtr<SSL_SESSION> tls13_create_session_with_ticket(SSLImpl *ssl,
                                                          CBS *body);
  
  // ssl_setup_extension_permutation computes a ClientHello extension permutation
@@ -961,7 +1119,7 @@ index 30b2269ad..a60564a6e 100644
  // ssl_setup_pre_shared_keys computes the offered client PSKs and saves them in
  // `hs`. It returns true on success and false on failure.
  bool ssl_setup_pre_shared_keys(SSL_HANDSHAKE *hs);
-@@ -3373,6 +3387,15 @@ struct SSL_CONFIG {
+@@ -3373,6 +3392,15 @@ struct SSL_CONFIG {
    // crypto
    UniquePtr<SSLCipherPreferenceList> cipher_list;
  
@@ -977,7 +1135,7 @@ index 30b2269ad..a60564a6e 100644
    // This is used to hold the local certificate used (i.e. the server
    // certificate for a server or the client certificate for a client).
    UniquePtr<CERT> cert;
-@@ -3454,6 +3477,10 @@ struct SSL_CONFIG {
+@@ -3454,6 +3482,10 @@ struct SSL_CONFIG {
    // accepted from the peer in decreasing order of preference.
    Array<uint16_t> verify_sigalgs;
  
@@ -988,7 +1146,7 @@ index 30b2269ad..a60564a6e 100644
    // srtp_profiles is the list of configured SRTP protection profiles for
    // DTLS-SRTP.
    UniquePtr<STACK_OF(SRTP_PROTECTION_PROFILE)> srtp_profiles;
-@@ -3532,6 +3559,14 @@ struct SSL_CONFIG {
+@@ -3532,6 +3564,17 @@ struct SSL_CONFIG {
    // hardware support, and use the value in aes_hw_override_value instead.
    bool aes_hw_override : 1;
  
@@ -1000,10 +1158,13 @@ index 30b2269ad..a60564a6e 100644
 +  // send.
 +  uint8_t key_shares_limit = 0;
 +
++  // curl-impersonate: See SSL_CTX_set_ech_grease_firefox.
++  bool ech_grease_firefox = false;
++
    // aes_hw_override_value is used for testing to indicate the support or lack
    // of support for AES hw. The value is only considered if `aes_hw_override` is
    // true.
-@@ -3913,6 +3948,15 @@ class SSLContext : public ssl_ctx_st, public RefCounted<SSLContext> {
+@@ -3913,6 +3956,15 @@ class SSLContext : public ssl_ctx_st, public RefCounted<SSLContext> {
  
    UniquePtr<SSLCipherPreferenceList> cipher_list;
  
@@ -1019,7 +1180,7 @@ index 30b2269ad..a60564a6e 100644
    X509_STORE *cert_store = nullptr;
    LHASH_OF(SSL_SESSION) *sessions = nullptr;
    // Most session-ids that will be cached, default is
-@@ -4147,6 +4191,10 @@ class SSLContext : public ssl_ctx_st, public RefCounted<SSLContext> {
+@@ -4147,6 +4199,10 @@ class SSLContext : public ssl_ctx_st, public RefCounted<SSLContext> {
    // available_client_cert_types inherited by SSL struct.
    InplaceVector<uint8_t, kNumCertTypes> available_client_cert_types;
  
@@ -1030,7 +1191,7 @@ index 30b2269ad..a60564a6e 100644
    // retain_only_sha256_of_client_certs is true if we should compute the SHA256
    // hash of the peer's certificate and then discard it to save memory and
    // session space. Only effective on the server side.
-@@ -4208,6 +4256,13 @@ class SSLContext : public ssl_ctx_st, public RefCounted<SSLContext> {
+@@ -4208,6 +4264,16 @@ class SSLContext : public ssl_ctx_st, public RefCounted<SSLContext> {
    // signal its sessions may be resumed across names in the server certificate.
    bool resumption_across_names_enabled : 1;
  
@@ -1040,6 +1201,9 @@ index 30b2269ad..a60564a6e 100644
 +  // curl-impersonate: key_shares_limit is the maximum number of initial key
 +  // shares to send.
 +  uint8_t key_shares_limit = 0;
++
++  // curl-impersonate: See SSL_CTX_set_ech_grease_firefox.
++  bool ech_grease_firefox = false;
 +
   private:
    friend RefCounted;
@@ -1326,16 +1490,17 @@ index 5923110e7..f50079930 100644
  
  static_assert(std::size(kNamedGroups) == kNumNamedGroups,
 diff --git a/ssl/ssl_lib.cc b/ssl/ssl_lib.cc
-index e05f91bd9..ff0d1021c 100644
+index e05f91bd9..8437068ae 100644
 --- a/ssl/ssl_lib.cc
 +++ b/ssl/ssl_lib.cc
-@@ -530,6 +530,17 @@ SSL *SSL_new(SSL_CTX *ctx) {
+@@ -530,6 +530,18 @@ SSL *SSL_new(SSL_CTX *ctx) {
    ssl->config->aes_hw_override = ctx_impl->aes_hw_override;
    ssl->config->aes_hw_override_value = ctx_impl->aes_hw_override_value;
    ssl->config->compliance_policy = ctx_impl->compliance_policy;
 +  ssl->config->key_usage_check_enabled = ctx_impl->key_usage_check_enabled;
 +  ssl->config->record_size_limit = ctx_impl->record_size_limit;
 +  ssl->config->key_shares_limit = ctx_impl->key_shares_limit;
++  ssl->config->ech_grease_firefox = ctx_impl->ech_grease_firefox;
 +
 +  if (ctx_impl->cipher_order != nullptr) {
 +    ssl->config->cipher_order.reset(
@@ -1347,7 +1512,7 @@ index e05f91bd9..ff0d1021c 100644
  
    if (!ssl->config->supported_group_list.CopyFrom(
            ctx_impl->supported_group_list) ||
-@@ -538,6 +549,9 @@ SSL *SSL_new(SSL_CTX *ctx) {
+@@ -538,6 +550,9 @@ SSL *SSL_new(SSL_CTX *ctx) {
        !ssl->config->alpn_client_proto_list.CopyFrom(
            ctx_impl->alpn_client_proto_list) ||
        !ssl->config->verify_sigalgs.CopyFrom(ctx_impl->verify_sigalgs) ||
@@ -1357,7 +1522,7 @@ index e05f91bd9..ff0d1021c 100644
        !ssl->config->accepted_peer_cert_types.TryCopyFrom(
            ctx_impl->accepted_peer_cert_types) ||
        !ssl->config->available_client_cert_types.TryCopyFrom(
-@@ -2206,22 +2220,31 @@ const char *SSL_get_cipher_list(const SSL *ssl, int n) {
+@@ -2206,22 +2221,31 @@ const char *SSL_get_cipher_list(const SSL *ssl, int n) {
    return c->name;
  }
  
@@ -1398,7 +1563,7 @@ index e05f91bd9..ff0d1021c 100644
  }
  
  int SSL_set_cipher_list(SSL *ssl, const char *str) {
-@@ -2313,6 +2336,30 @@ void SSL_enable_ocsp_stapling(SSL *ssl) {
+@@ -2313,6 +2337,34 @@ void SSL_enable_ocsp_stapling(SSL *ssl) {
    ssl_impl->config->ocsp_stapling_enabled = true;
  }
  
@@ -1426,10 +1591,14 @@ index e05f91bd9..ff0d1021c 100644
 +  FromOpaque(ctx)->key_shares_limit = limit;
 +}
 +
++void SSL_CTX_set_ech_grease_firefox(SSL_CTX *ctx, int enabled) {
++  FromOpaque(ctx)->ech_grease_firefox = !!enabled;
++}
++
  void SSL_get0_signed_cert_timestamp_list(const SSL *ssl, const uint8_t **out,
                                           size_t *out_len) {
    SSL_SESSION *session = SSL_get_session(ssl);
-@@ -3281,6 +3328,21 @@ void SSL_CTX_set_permute_extensions(SSL_CTX *ctx, int enabled) {
+@@ -3281,6 +3333,21 @@ void SSL_CTX_set_permute_extensions(SSL_CTX *ctx, int enabled) {
    FromOpaque(ctx)->permute_extensions = !!enabled;
  }
  
