@@ -915,7 +915,7 @@ index 0000000000..ecaa58a00e
 +git df curl-8_23_0 -- . ':(exclude)tests/**' > chrome.patch
 +mv chrome.patch ../curl-impersonate/patches/curl.patch
 diff --git a/include/curl/curl.h b/include/curl/curl.h
-index ccc9a09ac8..249054693c 100644
+index ccc9a09ac8..6a46923546 100644
 --- a/include/curl/curl.h
 +++ b/include/curl/curl.h
 @@ -187,6 +187,10 @@ typedef enum {
@@ -941,7 +941,7 @@ index ccc9a09ac8..249054693c 100644
  /*
   * All CURLOPT_* values.
   */
-@@ -2288,6 +2297,226 @@ typedef enum {
+@@ -2288,6 +2297,231 @@ typedef enum {
    /* Space-separated list of components to sign for HTTP Message Signatures */
    CURLOPT(CURLOPT_HTTPSIG_HEADERS, CURLOPTTYPE_STRINGPOINT, 332),
  
@@ -1165,10 +1165,15 @@ index ccc9a09ac8..249054693c 100644
 +   * the transfer. 0 or 1. */
 +  CURLOPT(CURLOPT_H2_PING_FIREFOX, CURLOPTTYPE_LONG, 1110),
 +
++  /* curl-impersonate: Retry a request whose HTTP/2 stream the server reset
++   * with REFUSED_STREAM on the same connection instead of a new one, as
++   * Firefox does. 0 or 1. */
++  CURLOPT(CURLOPT_H2_REFUSED_SAME_CONN, CURLOPTTYPE_LONG, 1111),
++
    CURLOPT_LASTENTRY /* the last unused */
  } CURLoption;
  
-@@ -3022,7 +3251,17 @@ typedef enum {
+@@ -3022,7 +3256,17 @@ typedef enum {
    CURLINFO_HTTPAUTH_USED    = CURLINFO_LONG + 69,
    CURLINFO_PROXYAUTH_USED   = CURLINFO_LONG + 70,
    CURLINFO_SIZE_DELIVERED   = CURLINFO_OFF_T + 71,
@@ -2379,7 +2384,7 @@ index 9d467f4c4b..98ac05f93f 100644
    CURL_EAPI_LEAVE(&guard);
  }
 diff --git a/lib/easyoptions.c b/lib/easyoptions.c
-index 1643ec3256..2e4c4dd8b8 100644
+index 1643ec3256..57a6fb233d 100644
 --- a/lib/easyoptions.c
 +++ b/lib/easyoptions.c
 @@ -54,6 +54,7 @@ const struct curl_easyoption Curl_easyopts[] = {
@@ -2406,7 +2411,7 @@ index 1643ec3256..2e4c4dd8b8 100644
    { "FRESH_CONNECT", CURLOPT_FRESH_CONNECT, CURLOT_LONG, 0 },
    { "FTPAPPEND", CURLOPT_APPEND, CURLOT_LONG, CURLOT_FLAG_ALIAS },
    { "FTPLISTONLY", CURLOPT_DIRLISTONLY, CURLOT_LONG, CURLOT_FLAG_ALIAS },
-@@ -119,6 +122,14 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -119,6 +122,15 @@ const struct curl_easyoption Curl_easyopts[] = {
    { "FTP_USE_EPSV", CURLOPT_FTP_USE_EPSV, CURLOT_LONG, 0 },
    { "FTP_USE_PRET", CURLOPT_FTP_USE_PRET, CURLOT_LONG, 0 },
    { "GSSAPI_DELEGATION", CURLOPT_GSSAPI_DELEGATION, CURLOT_VALUES, 0 },
@@ -2416,12 +2421,13 @@ index 1643ec3256..2e4c4dd8b8 100644
 +    CURLOT_LONG, 0 },
 +  { "H2_HPACK_FIREFOX", CURLOPT_H2_HPACK_FIREFOX, CURLOT_LONG, 0 },
 +  { "H2_PING_FIREFOX", CURLOPT_H2_PING_FIREFOX, CURLOT_LONG, 0 },
++  { "H2_REFUSED_SAME_CONN", CURLOPT_H2_REFUSED_SAME_CONN, CURLOT_LONG, 0 },
 +  { "H2_STREAM_WINDOW_TARGET", CURLOPT_H2_STREAM_WINDOW_TARGET,
 +    CURLOT_LONG, 0 },
    { "HAPPY_EYEBALLS_TIMEOUT_MS", CURLOPT_HAPPY_EYEBALLS_TIMEOUT_MS,
      CURLOT_LONG, 0 },
    { "HAPROXYPROTOCOL", CURLOPT_HAPROXYPROTOCOL, CURLOT_LONG, 0 },
-@@ -135,9 +146,29 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -135,9 +147,29 @@ const struct curl_easyoption Curl_easyopts[] = {
    { "HSTS_CTRL", CURLOPT_HSTS_CTRL, CURLOT_LONG, 0 },
    { "HTTP09_ALLOWED", CURLOPT_HTTP09_ALLOWED, CURLOT_LONG, 0 },
    { "HTTP200ALIASES", CURLOPT_HTTP200ALIASES, CURLOT_SLIST, 0 },
@@ -2451,7 +2457,7 @@ index 1643ec3256..2e4c4dd8b8 100644
    { "HTTPPOST", CURLOPT_HTTPPOST, CURLOT_OBJECT, 0 },
    { "HTTPPROXYTUNNEL", CURLOPT_HTTPPROXYTUNNEL, CURLOT_LONG, 0 },
    { "HTTPSIG_ALGORITHM", CURLOPT_HTTPSIG_ALGORITHM, CURLOT_VALUES, 0 },
-@@ -149,6 +180,7 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -149,6 +181,7 @@ const struct curl_easyoption Curl_easyopts[] = {
      CURLOT_LONG, 0 },
    { "HTTP_VERSION", CURLOPT_HTTP_VERSION, CURLOT_VALUES, 0 },
    { "IGNORE_CONTENT_LENGTH", CURLOPT_IGNORE_CONTENT_LENGTH, CURLOT_LONG, 0 },
@@ -2459,7 +2465,7 @@ index 1643ec3256..2e4c4dd8b8 100644
    { "INFILE", CURLOPT_READDATA, CURLOT_CBPTR, CURLOT_FLAG_ALIAS },
    { "INFILESIZE", CURLOPT_INFILESIZE, CURLOT_LONG, 0 },
    { "INFILESIZE_LARGE", CURLOPT_INFILESIZE_LARGE, CURLOT_OFF_T, 0 },
-@@ -227,6 +259,8 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -227,6 +260,8 @@ const struct curl_easyoption Curl_easyopts[] = {
    { "PROXY_CAINFO", CURLOPT_PROXY_CAINFO, CURLOT_STRING, 0 },
    { "PROXY_CAINFO_BLOB", CURLOPT_PROXY_CAINFO_BLOB, CURLOT_BLOB, 0 },
    { "PROXY_CAPATH", CURLOPT_PROXY_CAPATH, CURLOT_STRING, 0 },
@@ -2468,7 +2474,7 @@ index 1643ec3256..2e4c4dd8b8 100644
    { "PROXY_CRLFILE", CURLOPT_PROXY_CRLFILE, CURLOT_STRING, 0 },
    { "PROXY_ISSUERCERT", CURLOPT_PROXY_ISSUERCERT, CURLOT_STRING, 0 },
    { "PROXY_ISSUERCERT_BLOB", CURLOPT_PROXY_ISSUERCERT_BLOB, CURLOT_BLOB, 0 },
-@@ -255,6 +289,11 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -255,6 +290,11 @@ const struct curl_easyoption Curl_easyopts[] = {
    { "PROXY_TRANSFER_MODE", CURLOPT_PROXY_TRANSFER_MODE, CURLOT_LONG, 0 },
    { "PUT", CURLOPT_PUT, CURLOT_LONG, 0 },
    { "QUICK_EXIT", CURLOPT_QUICK_EXIT, CURLOT_LONG, 0 },
@@ -2480,7 +2486,7 @@ index 1643ec3256..2e4c4dd8b8 100644
    { "QUOTE", CURLOPT_QUOTE, CURLOT_SLIST, 0 },
    { "RANDOM_FILE", CURLOPT_RANDOM_FILE, CURLOT_STRING, 0 },
    { "RANGE", CURLOPT_RANGE, CURLOT_STRING, 0 },
-@@ -270,6 +309,7 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -270,6 +310,7 @@ const struct curl_easyoption Curl_easyopts[] = {
      CURLOT_FUNCTION, 0 },
    { "RESUME_FROM", CURLOPT_RESUME_FROM, CURLOT_LONG, 0 },
    { "RESUME_FROM_LARGE", CURLOPT_RESUME_FROM_LARGE, CURLOT_OFF_T, 0 },
@@ -2488,7 +2494,7 @@ index 1643ec3256..2e4c4dd8b8 100644
    { "RTSPHEADER", CURLOPT_HTTPHEADER, CURLOT_SLIST, CURLOT_FLAG_ALIAS },
    { "RTSP_CLIENT_CSEQ", CURLOPT_RTSP_CLIENT_CSEQ, CURLOT_LONG, 0 },
    { "RTSP_REQUEST", CURLOPT_RTSP_REQUEST, CURLOT_VALUES, 0 },
-@@ -293,6 +333,7 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -293,6 +334,7 @@ const struct curl_easyoption Curl_easyopts[] = {
    { "SOCKS5_GSSAPI_NEC", CURLOPT_SOCKS5_GSSAPI_NEC, CURLOT_LONG, 0 },
    { "SOCKS5_GSSAPI_SERVICE", CURLOPT_SOCKS5_GSSAPI_SERVICE,
      CURLOT_STRING, 0 },
@@ -2496,7 +2502,7 @@ index 1643ec3256..2e4c4dd8b8 100644
    { "SSH_AUTH_TYPES", CURLOPT_SSH_AUTH_TYPES, CURLOT_VALUES, 0 },
    { "SSH_COMPRESSION", CURLOPT_SSH_COMPRESSION, CURLOT_LONG, 0 },
    { "SSH_HOSTKEYDATA", CURLOPT_SSH_HOSTKEYDATA, CURLOT_CBPTR, 0 },
-@@ -317,23 +358,30 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -317,23 +359,30 @@ const struct curl_easyoption Curl_easyopts[] = {
    { "SSLKEYTYPE", CURLOPT_SSLKEYTYPE, CURLOT_STRING, 0 },
    { "SSLKEY_BLOB", CURLOPT_SSLKEY_BLOB, CURLOT_BLOB, 0 },
    { "SSLVERSION", CURLOPT_SSLVERSION, CURLOT_VALUES, 0 },
@@ -2527,7 +2533,7 @@ index 1643ec3256..2e4c4dd8b8 100644
    { "STREAM_WEIGHT", CURLOPT_STREAM_WEIGHT, CURLOT_LONG, 0 },
    { "SUPPRESS_CONNECT_HEADERS", CURLOPT_SUPPRESS_CONNECT_HEADERS,
      CURLOT_LONG, 0 },
-@@ -355,6 +403,23 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -355,6 +404,23 @@ const struct curl_easyoption Curl_easyopts[] = {
    { "TLSAUTH_PASSWORD", CURLOPT_TLSAUTH_PASSWORD, CURLOT_STRING, 0 },
    { "TLSAUTH_TYPE", CURLOPT_TLSAUTH_TYPE, CURLOT_STRING, 0 },
    { "TLSAUTH_USERNAME", CURLOPT_TLSAUTH_USERNAME, CURLOT_STRING, 0 },
@@ -2551,7 +2557,7 @@ index 1643ec3256..2e4c4dd8b8 100644
    { "TRAILERDATA", CURLOPT_TRAILERDATA, CURLOT_CBPTR, 0 },
    { "TRAILERFUNCTION", CURLOPT_TRAILERFUNCTION, CURLOT_FUNCTION, 0 },
    { "TRANSFERTEXT", CURLOPT_TRANSFERTEXT, CURLOT_LONG, 0 },
-@@ -375,7 +440,12 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -375,7 +441,12 @@ const struct curl_easyoption Curl_easyopts[] = {
    { "WRITEDATA", CURLOPT_WRITEDATA, CURLOT_CBPTR, 0 },
    { "WRITEFUNCTION", CURLOPT_WRITEFUNCTION, CURLOT_FUNCTION, 0 },
    { "WRITEHEADER", CURLOPT_HEADERDATA, CURLOT_CBPTR, CURLOT_FLAG_ALIAS },
@@ -2564,12 +2570,12 @@ index 1643ec3256..2e4c4dd8b8 100644
    { "XFERINFODATA", CURLOPT_XFERINFODATA, CURLOT_CBPTR, 0 },
    { "XFERINFOFUNCTION", CURLOPT_XFERINFOFUNCTION, CURLOT_FUNCTION, 0 },
    { "XOAUTH2_BEARER", CURLOPT_XOAUTH2_BEARER, CURLOT_STRING, 0 },
-@@ -389,6 +459,6 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -389,6 +460,6 @@ const struct curl_easyoption Curl_easyopts[] = {
   */
  int Curl_easyopts_check(void)
  {
 -  return (CURLOPT_LASTENTRY % 10000) != (332 + 1);
-+  return (CURLOPT_LASTENTRY % 10000) != (1110 + 1);
++  return (CURLOPT_LASTENTRY % 10000) != (1111 + 1);
  }
  #endif
 diff --git a/lib/getinfo.c b/lib/getinfo.c
@@ -2674,7 +2680,7 @@ index f5efe4185c..0b7ccc509f 100644
  
  #endif /* HEADER_CURL_GETINFO_H */
 diff --git a/lib/http.c b/lib/http.c
-index 016e42c3bd..eb3e04e34a 100644
+index 016e42c3bd..7e4b13ba08 100644
 --- a/lib/http.c
 +++ b/lib/http.c
 @@ -48,6 +48,7 @@
@@ -2714,7 +2720,26 @@ index 016e42c3bd..eb3e04e34a 100644
    if(disallowport)
      data->state.allow_port = FALSE;
  
-@@ -1805,6 +1817,17 @@ static const char *get_http_string(int httpversion)
+@@ -1727,6 +1739,9 @@ CURLcode Curl_http_done(struct Curl_easy *data,
+                         CURLcode status, bool premature)
+ {
+   struct connectdata *conn = data->conn;
++  bool retry = conn->bits.retry || data->state.retry_same_conn;
++
++  data->state.retry_same_conn = FALSE;
+ 
+   /* Clear multipass flag. If authentication is not done yet, then it will get
+    * a chance to be set back to true when we output the next auth header */
+@@ -1744,7 +1759,7 @@ CURLcode Curl_http_done(struct Curl_easy *data,
+ 
+   if(!premature && /* this check is pointless when DONE is called before the
+                       entire operation is complete */
+-     !conn->bits.retry &&
++     !retry &&
+      !data->set.connect_only &&
+      (data->req.bytecount +
+       data->req.headerbytecount -
+@@ -1805,6 +1820,17 @@ static const char *get_http_string(int httpversion)
    }
  }
  
@@ -2732,7 +2757,7 @@ index 016e42c3bd..eb3e04e34a 100644
  CURLcode Curl_add_custom_headers(struct Curl_easy *data,
                                   bool is_connect, int httpversion,
                                   struct dynbuf *req)
-@@ -1814,6 +1837,12 @@ CURLcode Curl_add_custom_headers(struct Curl_easy *data,
+@@ -1814,6 +1840,12 @@ CURLcode Curl_add_custom_headers(struct Curl_easy *data,
    int numlists = 1; /* by default */
    int i;
  
@@ -2745,7 +2770,7 @@ index 016e42c3bd..eb3e04e34a 100644
  #ifndef CURL_DISABLE_PROXY
    enum Curl_proxy_use proxy;
  
-@@ -1824,10 +1853,11 @@ CURLcode Curl_add_custom_headers(struct Curl_easy *data,
+@@ -1824,10 +1856,11 @@ CURLcode Curl_add_custom_headers(struct Curl_easy *data,
  
    switch(proxy) {
    case HEADER_SERVER:
@@ -2759,7 +2784,7 @@ index 016e42c3bd..eb3e04e34a 100644
      if(data->set.sep_headers) {
        h[1] = data->set.proxyheaders;
        numlists++;
-@@ -1837,7 +1867,7 @@ CURLcode Curl_add_custom_headers(struct Curl_easy *data,
+@@ -1837,7 +1870,7 @@ CURLcode Curl_add_custom_headers(struct Curl_easy *data,
      if(data->set.sep_headers)
        h[0] = data->set.proxyheaders;
      else
@@ -2768,7 +2793,7 @@ index 016e42c3bd..eb3e04e34a 100644
      break;
    case HEADER_CONNECT_UDP:
      if(data->set.sep_headers)
-@@ -1848,7 +1878,7 @@ CURLcode Curl_add_custom_headers(struct Curl_easy *data,
+@@ -1848,7 +1881,7 @@ CURLcode Curl_add_custom_headers(struct Curl_easy *data,
    }
  #else
    (void)is_connect;
@@ -2777,7 +2802,7 @@ index 016e42c3bd..eb3e04e34a 100644
  #endif
  
    /* loop through one or two lists */
-@@ -1915,6 +1945,12 @@ CURLcode Curl_add_custom_headers(struct Curl_easy *data,
+@@ -1915,6 +1948,12 @@ CURLcode Curl_add_custom_headers(struct Curl_easy *data,
        else if(curlx_str_casecompare(&name, "Connection"))
          /* Connection headers are handled specially */
          ;
@@ -2790,7 +2815,7 @@ index 016e42c3bd..eb3e04e34a 100644
        else if((httpversion >= 20) &&
                curlx_str_casecompare(&name, "Transfer-Encoding"))
          /* HTTP/2 does not support chunked requests */
-@@ -2067,6 +2103,116 @@ void Curl_http_method(struct Curl_easy *data,
+@@ -2067,6 +2106,116 @@ void Curl_http_method(struct Curl_easy *data,
    *reqp = httpreq;
  }
  
@@ -2907,7 +2932,7 @@ index 016e42c3bd..eb3e04e34a 100644
  static CURLcode http_set_aptr_host(struct Curl_easy *data)
  {
    struct connectdata *conn = data->conn;
-@@ -2117,9 +2263,9 @@ static CURLcode http_set_aptr_host(struct Curl_easy *data)
+@@ -2117,9 +2266,9 @@ static CURLcode http_set_aptr_host(struct Curl_easy *data)
  #endif
  
      if(!curl_strequal("Host:", ptr)) {
@@ -2920,7 +2945,7 @@ index 016e42c3bd..eb3e04e34a 100644
      }
    }
    else {
-@@ -2511,6 +2657,231 @@ static CURLcode addexpect(struct Curl_easy *data, struct dynbuf *r,
+@@ -2511,6 +2660,231 @@ static CURLcode addexpect(struct Curl_easy *data, struct dynbuf *r,
    return CURLE_OK;
  }
  
@@ -3152,7 +3177,7 @@ index 016e42c3bd..eb3e04e34a 100644
  static CURLcode http_add_content_hds(struct Curl_easy *data,
                                       struct dynbuf *r,
                                       int httpversion,
-@@ -2597,6 +2968,8 @@ static CURLcode http_cookies(struct Curl_easy *data,
+@@ -2597,6 +2971,8 @@ static CURLcode http_cookies(struct Curl_easy *data,
    CURLcode result = CURLE_OK;
    const char *addcookies = NULL;
    bool linecap = FALSE;
@@ -3161,7 +3186,7 @@ index 016e42c3bd..eb3e04e34a 100644
    if(CURL_EASY_STR(data, STRING_COOKIE) &&
       !Curl_checkheaders(data, STRCONST("Cookie")) &&
       Curl_auth_allowed_to_host(data))
-@@ -2621,6 +2994,22 @@ static CURLcode http_cookies(struct Curl_easy *data,
+@@ -2621,6 +2997,22 @@ static CURLcode http_cookies(struct Curl_easy *data,
            struct Cookie *co = Curl_node_elem(n);
            if(co->value) {
              size_t add;
@@ -3184,7 +3209,7 @@ index 016e42c3bd..eb3e04e34a 100644
              if(!count) {
                result = curlx_dyn_addn(r, STRCONST("Cookie: "));
                if(result)
-@@ -2645,7 +3034,32 @@ static CURLcode http_cookies(struct Curl_easy *data,
+@@ -2645,7 +3037,32 @@ static CURLcode http_cookies(struct Curl_easy *data,
        }
        Curl_share_unlock(data, CURL_LOCK_DATA_COOKIE);
      }
@@ -3218,7 +3243,7 @@ index 016e42c3bd..eb3e04e34a 100644
        if(!count)
          result = curlx_dyn_addn(r, STRCONST("Cookie: "));
        if(!result) {
-@@ -2653,7 +3067,7 @@ static CURLcode http_cookies(struct Curl_easy *data,
+@@ -2653,7 +3070,7 @@ static CURLcode http_cookies(struct Curl_easy *data,
          count++;
        }
      }
@@ -3227,7 +3252,7 @@ index 016e42c3bd..eb3e04e34a 100644
        result = curlx_dyn_addn(r, STRCONST("\r\n"));
  
      if(result)
-@@ -2843,7 +3257,7 @@ static CURLcode http_add_connection_hd(struct Curl_easy *data,
+@@ -2843,7 +3260,7 @@ static CURLcode http_add_connection_hd(struct Curl_easy *data,
    bool skip;
  
    /* Add the 1st custom "Connection: " header, if there is one */
@@ -3236,7 +3261,7 @@ index 016e42c3bd..eb3e04e34a 100644
      if(curl_strnequal(head->data, "Connection", 10) &&
         Curl_headersep(head->data[10]) &&
         !http_header_is_empty(head->data)) {
-@@ -2877,7 +3291,7 @@ static CURLcode http_add_connection_hd(struct Curl_easy *data,
+@@ -2877,7 +3294,7 @@ static CURLcode http_add_connection_hd(struct Curl_easy *data,
  
    /* Add all user-defined Connection: headers after the first */
    skip = TRUE;
@@ -3245,7 +3270,7 @@ index 016e42c3bd..eb3e04e34a 100644
      if(curl_strnequal(head->data, "Connection", 10) &&
         Curl_headersep(head->data[10]) &&
         !http_header_is_empty(head->data)) {
-@@ -2982,8 +3396,7 @@ static CURLcode http_add_hd(struct Curl_easy *data,
+@@ -2982,8 +3399,7 @@ static CURLcode http_add_hd(struct Curl_easy *data,
    }
  
    case H1_HD_ACCEPT:
@@ -3255,7 +3280,7 @@ index 016e42c3bd..eb3e04e34a 100644
      break;
  
    case H1_HD_TE:
-@@ -3119,8 +3532,12 @@ CURLcode Curl_http(struct Curl_easy *data, bool *done)
+@@ -3119,8 +3535,12 @@ CURLcode Curl_http(struct Curl_easy *data, bool *done)
    /* what kind of request do we need to send? */
    Curl_http_method(data, &method, &httpreq);
  
@@ -3269,7 +3294,7 @@ index 016e42c3bd..eb3e04e34a 100644
    /* setup the authentication headers, how that method and host are known */
    if(!result)
      result = Curl_http_output_auth(data, data->conn, method, httpreq,
-@@ -3145,6 +3562,10 @@ CURLcode Curl_http(struct Curl_easy *data, bool *done)
+@@ -3145,6 +3565,10 @@ CURLcode Curl_http(struct Curl_easy *data, bool *done)
        goto out;
    }
  
@@ -3280,7 +3305,7 @@ index 016e42c3bd..eb3e04e34a 100644
    /* setup variables for the upcoming transfer and send */
    Curl_xfer_setup_sendrecv(data, FIRSTSOCKET, -1);
    result = Curl_req_send(data, &req, httpversion);
-@@ -3593,6 +4014,14 @@ static CURLcode http_header_s(struct Curl_easy *data,
+@@ -3593,6 +4017,14 @@ static CURLcode http_header_s(struct Curl_easy *data,
    (void)hdlen;
  #endif
  
@@ -3295,7 +3320,7 @@ index 016e42c3bd..eb3e04e34a 100644
  #ifndef CURL_DISABLE_COOKIES
    v = (data->cookies && data->state.cookie_engine) ?
      HD_VAL(hd, hdlen, "Set-Cookie:") : NULL;
-@@ -3607,7 +4036,8 @@ static CURLcode http_header_s(struct Curl_easy *data,
+@@ -3607,7 +4039,8 @@ static CURLcode http_header_s(struct Curl_easy *data,
      Curl_share_lock(data, CURL_LOCK_DATA_COOKIE, CURL_LOCK_ACCESS_SINGLE);
      result = Curl_cookie_add(data, data->cookies, v, host,
                               data->state.up.path,
@@ -3305,7 +3330,7 @@ index 016e42c3bd..eb3e04e34a 100644
      Curl_share_unlock(data, CURL_LOCK_DATA_COOKIE);
      return result;
    }
-@@ -4999,6 +5429,29 @@ static bool http_TE_has_token(const char *fvalue, const char *token)
+@@ -4999,6 +5432,29 @@ static bool http_TE_has_token(const char *fvalue, const char *token)
    return FALSE;
  }
  
@@ -3335,7 +3360,7 @@ index 016e42c3bd..eb3e04e34a 100644
  CURLcode Curl_http_req_to_h2(struct dynhds *h2_headers,
                               struct httpreq *req, struct Curl_easy *data)
  {
-@@ -5007,6 +5460,10 @@ CURLcode Curl_http_req_to_h2(struct dynhds *h2_headers,
+@@ -5007,6 +5463,10 @@ CURLcode Curl_http_req_to_h2(struct dynhds *h2_headers,
    size_t i;
    CURLcode result;
  
@@ -3346,7 +3371,7 @@ index 016e42c3bd..eb3e04e34a 100644
    DEBUGASSERT(req);
    DEBUGASSERT(h2_headers);
  
-@@ -5036,20 +5493,46 @@ CURLcode Curl_http_req_to_h2(struct dynhds *h2_headers,
+@@ -5036,20 +5496,46 @@ CURLcode Curl_http_req_to_h2(struct dynhds *h2_headers,
  
    Curl_dynhds_reset(h2_headers);
    Curl_dynhds_set_opts(h2_headers, DYNHDS_OPT_LOWERCASE);
@@ -3404,7 +3429,7 @@ index 016e42c3bd..eb3e04e34a 100644
    for(i = 0; !result && i < Curl_dynhds_count(&req->headers); ++i) {
      e = Curl_dynhds_getn(&req->headers, i);
      /* "TE" is special in that it is only permissible when it
-@@ -5062,6 +5545,8 @@ CURLcode Curl_http_req_to_h2(struct dynhds *h2_headers,
+@@ -5062,6 +5548,8 @@ CURLcode Curl_http_req_to_h2(struct dynhds *h2_headers,
      else if(h2_permissible_field(e)) {
        result = Curl_dynhds_add(h2_headers, e->name, e->namelen,
                                 e->value, e->valuelen);
@@ -3414,7 +3439,7 @@ index 016e42c3bd..eb3e04e34a 100644
    }
  
 diff --git a/lib/http2.c b/lib/http2.c
-index 9010179e57..a9702eb077 100644
+index 9010179e57..bd4da1ce24 100644
 --- a/lib/http2.c
 +++ b/lib/http2.c
 @@ -46,6 +46,7 @@
@@ -3891,7 +3916,7 @@ index 9010179e57..a9702eb077 100644
    stream->closed = TRUE;
    stream->error = error_code;
    if(stream->error) {
-@@ -1701,11 +1981,14 @@ static CURLcode http2_handle_stream_close(struct Curl_cfilter *cf,
+@@ -1701,14 +1981,25 @@ static CURLcode http2_handle_stream_close(struct Curl_cfilter *cf,
                                            struct h2_stream_ctx *stream,
                                            size_t *pnlen)
  {
@@ -3901,13 +3926,27 @@ index 9010179e57..a9702eb077 100644
    *pnlen = 0;
    if(stream->reset) {
 -    if(stream->error == NGHTTP2_REFUSED_STREAM) {
+-      infof(data, "HTTP/2 stream %d refused by server, try again on a new "
+-                  "connection", stream->id);
+-      connclose(cf->conn); /* do not use this anymore */
 +    if((stream->error == NGHTTP2_REFUSED_STREAM) ||
 +       (data->set.retry_unsent_only && ctx->rcvd_goaway &&
 +        (ctx->remote_max_sid < stream->id))) {
-       infof(data, "HTTP/2 stream %d refused by server, try again on a new "
-                   "connection", stream->id);
-       connclose(cf->conn); /* do not use this anymore */
-@@ -1773,18 +2056,26 @@ out:
++      if(data->set.h2_refused_same_conn && stream->reset_by_server &&
++         (stream->error == NGHTTP2_REFUSED_STREAM)) {
++        infof(data, "HTTP/2 stream %d refused by server, try again on the "
++                    "same connection", stream->id);
++        data->state.retry_same_conn = TRUE;
++      }
++      else {
++        infof(data, "HTTP/2 stream %d refused by server, try again on a new "
++                    "connection", stream->id);
++        connclose(cf->conn); /* do not use this anymore */
++      }
+       data->state.refused_stream = TRUE;
+       return CURLE_RECV_ERROR; /* trigger Curl_retry_request() later */
+     }
+@@ -1773,18 +2064,26 @@ out:
    return result;
  }
  
@@ -3936,7 +3975,7 @@ index 9010179e57..a9702eb077 100644
  }
  
  /*
-@@ -1793,12 +2084,23 @@ static int sweight_in_effect(const struct Curl_easy *data)
+@@ -1793,12 +2092,23 @@ static int sweight_in_effect(const struct Curl_easy *data)
   * struct.
   */
  
@@ -3963,7 +4002,7 @@ index 9010179e57..a9702eb077 100644
  }
  
  /*
-@@ -1811,16 +2113,19 @@ static CURLcode h2_progress_egress(struct Curl_cfilter *cf,
+@@ -1811,16 +2121,19 @@ static CURLcode h2_progress_egress(struct Curl_cfilter *cf,
                                     struct Curl_easy *data)
  {
    struct cf_h2_ctx *ctx = cf->ctx;
@@ -3990,7 +4029,7 @@ index 9010179e57..a9702eb077 100644
        CURL_TRC_CF(data, cf, "[%d] Queuing PRIORITY", stream->id);
        DEBUGASSERT(stream->id != -1);
        rv = nghttp2_submit_priority(ctx->h2, NGHTTP2_FLAG_NONE,
-@@ -1862,6 +2167,7 @@ static CURLcode stream_recv(struct Curl_cfilter *cf, struct Curl_easy *data,
+@@ -1862,6 +2175,7 @@ static CURLcode stream_recv(struct Curl_cfilter *cf, struct Curl_easy *data,
    if(!stream->xfer_result)
      stream->xfer_result = cf_h2_update_local_win(cf, data, stream);
  
@@ -3998,7 +4037,7 @@ index 9010179e57..a9702eb077 100644
    if(stream->xfer_result) {
      CURL_TRC_CF(data, cf, "[%d] xfer write failed", stream->id);
      result = stream->xfer_result;
-@@ -1870,6 +2176,18 @@ static CURLcode stream_recv(struct Curl_cfilter *cf, struct Curl_easy *data,
+@@ -1870,6 +2184,18 @@ static CURLcode stream_recv(struct Curl_cfilter *cf, struct Curl_easy *data,
      CURL_TRC_CF(data, cf, "[%d] returning CLOSE", stream->id);
      result = http2_handle_stream_close(cf, data, stream, pnread);
    }
@@ -4017,7 +4056,7 @@ index 9010179e57..a9702eb077 100644
    else if(stream->reset ||
            (ctx->conn_closed && Curl_bufq_is_empty(&ctx->inbufq)) ||
            (ctx->rcvd_goaway && ctx->remote_max_sid < stream->id)) {
-@@ -1938,6 +2256,7 @@ static CURLcode h2_progress_ingress(struct Curl_cfilter *cf,
+@@ -1938,6 +2264,7 @@ static CURLcode h2_progress_ingress(struct Curl_cfilter *cf,
      }
      else {
        CURL_TRC_CF(data, cf, "[0] ingress: read %zu bytes", nread);
@@ -4025,7 +4064,7 @@ index 9010179e57..a9702eb077 100644
        data_max_bytes = (data_max_bytes > nread) ? (data_max_bytes - nread) : 0;
      }
  
-@@ -2000,7 +2319,8 @@ static CURLcode cf_h2_recv(struct Curl_cfilter *cf, struct Curl_easy *data,
+@@ -2000,7 +2327,8 @@ static CURLcode cf_h2_recv(struct Curl_cfilter *cf, struct Curl_easy *data,
      /* Now that we transferred this to the upper layer, we report
       * the actual amount of DATA consumed to the H2 session, so
       * that it adjusts stream flow control */
@@ -4035,7 +4074,7 @@ index 9010179e57..a9702eb077 100644
      if(stream->closed) {
        CURL_TRC_CF(data, cf, "[%d] DRAIN closed stream", stream->id);
        Curl_multi_mark_dirty(data);
-@@ -2137,7 +2457,9 @@ static CURLcode h2_submit(struct h2_stream_ctx **pstream,
+@@ -2137,7 +2465,9 @@ static CURLcode h2_submit(struct h2_stream_ctx **pstream,
    /* Check the initial windows size of the transfer (rate-limits?) and
     * send an updated settings on changes from previous value. */
    initial_win_size = cf_h2_initial_win_size(data);
@@ -4046,7 +4085,7 @@ index 9010179e57..a9702eb077 100644
      result = cf_h2_update_settings(ctx, initial_win_size);
      if(result)
        goto out;
-@@ -2150,11 +2472,13 @@ static CURLcode h2_submit(struct h2_stream_ctx **pstream,
+@@ -2150,11 +2480,13 @@ static CURLcode h2_submit(struct h2_stream_ctx **pstream,
    case HTTPREQ_PUT:
      data_prd.read_callback = req_body_read_callback;
      data_prd.source.ptr = NULL;
@@ -4062,7 +4101,7 @@ index 9010179e57..a9702eb077 100644
                                         NULL, stream);
    }
  
-@@ -2281,6 +2605,7 @@ static CURLcode cf_h2_send(struct Curl_cfilter *cf, struct Curl_easy *data,
+@@ -2281,6 +2613,7 @@ static CURLcode cf_h2_send(struct Curl_cfilter *cf, struct Curl_easy *data,
    }
  
  out:
@@ -4070,7 +4109,7 @@ index 9010179e57..a9702eb077 100644
    if(stream) {
      CURL_TRC_CF(data, cf, "[%d] cf_send(len=%zu) -> %d, %zu, "
                  "eos=%d, h2 windows %d-%d (stream-conn), "
-@@ -2414,6 +2739,8 @@ static CURLcode cf_h2_ctx_open(struct Curl_cfilter *cf,
+@@ -2414,6 +2747,8 @@ static CURLcode cf_h2_ctx_open(struct Curl_cfilter *cf,
      cf_h2_on_invalid_frame_recv);
  #ifdef CURLVERBOSE
    nghttp2_session_callbacks_set_on_frame_send_callback(cbs, on_frame_send);
@@ -4079,7 +4118,7 @@ index 9010179e57..a9702eb077 100644
  #endif
    nghttp2_session_callbacks_set_on_data_chunk_recv_callback(
      cbs, on_data_chunk_recv);
-@@ -2422,9 +2749,13 @@ static CURLcode cf_h2_ctx_open(struct Curl_cfilter *cf,
+@@ -2422,9 +2757,13 @@ static CURLcode cf_h2_ctx_open(struct Curl_cfilter *cf,
  #ifdef CURLVERBOSE
    nghttp2_session_callbacks_set_error_callback(cbs, error_callback);
  #endif
@@ -4094,7 +4133,7 @@ index 9010179e57..a9702eb077 100644
    if(rc) {
      failf(data, "Could not initialize nghttp2");
      goto out;
-@@ -2488,8 +2819,15 @@ static CURLcode cf_h2_ctx_open(struct Curl_cfilter *cf,
+@@ -2488,8 +2827,15 @@ static CURLcode cf_h2_ctx_open(struct Curl_cfilter *cf,
      }
    }
  
@@ -4112,7 +4151,7 @@ index 9010179e57..a9702eb077 100644
    if(rc) {
      failf(data, "nghttp2_session_set_local_window_size() failed: %s(%d)",
            nghttp2_strerror(rc), rc);
-@@ -2497,6 +2835,31 @@ static CURLcode cf_h2_ctx_open(struct Curl_cfilter *cf,
+@@ -2497,6 +2843,31 @@ static CURLcode cf_h2_ctx_open(struct Curl_cfilter *cf,
      goto out;
    }
  
@@ -4144,7 +4183,7 @@ index 9010179e57..a9702eb077 100644
    /* all set, traffic will be send on connect */
    result = CURLE_OK;
    CURL_TRC_CF(data, cf, "[0] created h2 session%s",
-@@ -2656,6 +3019,98 @@ static CURLcode http2_data_pause(struct Curl_cfilter *cf,
+@@ -2656,6 +3027,98 @@ static CURLcode http2_data_pause(struct Curl_cfilter *cf,
    return CURLE_OK;
  }
  
@@ -4243,7 +4282,7 @@ index 9010179e57..a9702eb077 100644
  static CURLcode cf_h2_cntrl(struct Curl_cfilter *cf,
                              struct Curl_easy *data,
                              int event, int arg1, void *arg2)
-@@ -2663,8 +3118,6 @@ static CURLcode cf_h2_cntrl(struct Curl_cfilter *cf,
+@@ -2663,8 +3126,6 @@ static CURLcode cf_h2_cntrl(struct Curl_cfilter *cf,
    CURLcode result = CURLE_OK;
    struct cf_call_data save;
  
@@ -4252,7 +4291,7 @@ index 9010179e57..a9702eb077 100644
    CF_DATA_SAVE(save, cf, data);
    switch(event) {
    case CF_CTRL_DATA_SETUP:
-@@ -2684,6 +3137,9 @@ static CURLcode cf_h2_cntrl(struct Curl_cfilter *cf,
+@@ -2684,6 +3145,9 @@ static CURLcode cf_h2_cntrl(struct Curl_cfilter *cf,
        Curl_conn_set_multiplex(cf->conn);
      }
      break;
@@ -7474,7 +7513,7 @@ index 51672bfe00..5ca940a91d 100644
        data->req.eos_sent = TRUE;
      if(*pnwritten) {
 diff --git a/lib/setopt.c b/lib/setopt.c
-index dff8a6dc12..fb54aa070c 100644
+index dff8a6dc12..24cf7d67e3 100644
 --- a/lib/setopt.c
 +++ b/lib/setopt.c
 @@ -45,8 +45,10 @@
@@ -7694,7 +7733,7 @@ index dff8a6dc12..fb54aa070c 100644
        result = CURLE_BAD_FUNCTION_ARGUMENT;
      else
        s->http_follow_mode = (unsigned char)arg;
-@@ -1037,6 +1187,83 @@ static CURLcode setopt_long_http(struct Curl_easy *data, CURLoption option,
+@@ -1037,6 +1187,90 @@ static CURLcode setopt_long_http(struct Curl_easy *data, CURLoption option,
      return httpauth(data, FALSE, (unsigned long)arg);
    case CURLOPT_HTTP_VERSION:
      return setopt_HTTP_VERSION(data, arg);
@@ -7761,6 +7800,13 @@ index dff8a6dc12..fb54aa070c 100644
 +#else
 +    return CURLE_NOT_BUILT_IN;
 +#endif
++  case CURLOPT_H2_REFUSED_SAME_CONN:
++#ifdef USE_HTTP2
++    s->h2_refused_same_conn = !!arg;
++    break;
++#else
++    return CURLE_NOT_BUILT_IN;
++#endif
 +  case CURLOPT_H2_STREAM_WINDOW_TARGET:
 +#ifdef USE_HTTP2
 +    if((arg < 0) || (arg > INT32_MAX))
@@ -7778,7 +7824,7 @@ index dff8a6dc12..fb54aa070c 100644
    case CURLOPT_EXPECT_100_TIMEOUT_MS:
      result = value_range(&arg, 0, 0, 0xffff);
      if(!result)
-@@ -1167,8 +1394,16 @@ static CURLcode setopt_long_proto(struct Curl_easy *data, CURLoption option,
+@@ -1167,8 +1401,16 @@ static CURLcode setopt_long_proto(struct Curl_easy *data, CURLoption option,
      break;
  #ifndef CURL_DISABLE_WEBSOCKETS
    case CURLOPT_WS_OPTIONS:
@@ -7795,7 +7841,7 @@ index dff8a6dc12..fb54aa070c 100644
      break;
  #endif
    default:
-@@ -1352,6 +1587,23 @@ static CURLcode setopt_slist(struct Curl_easy *data, CURLoption option,
+@@ -1352,6 +1594,23 @@ static CURLcode setopt_slist(struct Curl_easy *data, CURLoption option,
       */
      s->headers = slist;
      break;
@@ -7819,7 +7865,7 @@ index dff8a6dc12..fb54aa070c 100644
  #endif
  #ifndef CURL_DISABLE_TELNET
    case CURLOPT_TELNETOPTIONS:
-@@ -1463,6 +1715,9 @@ static CURLcode setopt_pointers(struct Curl_easy *data, CURLoption option,
+@@ -1463,6 +1722,9 @@ static CURLcode setopt_pointers(struct Curl_easy *data, CURLoption option,
  #ifndef CURL_DISABLE_MIME
    case CURLOPT_MIMEPOST:
      result = setopt_mimepost(data, va_arg(param, curl_mime *));
@@ -7829,7 +7875,7 @@ index dff8a6dc12..fb54aa070c 100644
      break;
  #endif /* !CURL_DISABLE_MIME */
  #endif /* !CURL_DISABLE_HTTP || !CURL_DISABLE_SMTP || !CURL_DISABLE_IMAP */
-@@ -1980,6 +2235,9 @@ static CURLcode setopt_cptr_ssl(struct Curl_easy *data, CURLoption option,
+@@ -1980,6 +2242,9 @@ static CURLcode setopt_cptr_ssl(struct Curl_easy *data, CURLoption option,
      if(Curl_ssl_supports(data, SSLSUPP_SSL_EC_CURVES))
        return Curl_setstropt(data, STRING_SSL_EC_CURVES, ptr);
      return CURLE_NOT_BUILT_IN;
@@ -7839,7 +7885,7 @@ index dff8a6dc12..fb54aa070c 100644
    case CURLOPT_SSL_SIGNATURE_ALGORITHMS:
      /*
       * Set accepted signature algorithms.
-@@ -2489,6 +2747,107 @@ static CURLcode setopt_cptr_misc(struct Curl_easy *data, CURLoption option,
+@@ -2489,6 +2754,107 @@ static CURLcode setopt_cptr_misc(struct Curl_easy *data, CURLoption option,
    return result;
  }
  
@@ -7947,7 +7993,7 @@ index dff8a6dc12..fb54aa070c 100644
  static CURLcode setopt_cptr(struct Curl_easy *data, CURLoption option,
                              char *ptr)
  {
-@@ -2500,6 +2859,7 @@ static CURLcode setopt_cptr(struct Curl_easy *data, CURLoption option,
+@@ -2500,6 +2866,7 @@ static CURLcode setopt_cptr(struct Curl_easy *data, CURLoption option,
  #if defined(USE_SSL) || defined(USE_SSH)
      setopt_cptr_ssl,
  #endif
@@ -7955,7 +8001,7 @@ index dff8a6dc12..fb54aa070c 100644
  #ifndef CURL_DISABLE_PROXY
      setopt_cptr_proxy,
  #endif
-@@ -2889,6 +3249,9 @@ CURLcode Curl_vsetopt(struct Curl_easy *data, CURLoption option, va_list param)
+@@ -2889,6 +3256,9 @@ CURLcode Curl_vsetopt(struct Curl_easy *data, CURLoption option, va_list param)
         way than being listed explicitly */
      switch(option) {
      case CURLOPT_HTTPHEADER:
@@ -8708,7 +8754,7 @@ index d8e77c7f13..4ffeda15f3 100644
  
  #endif /* HEADER_CURL_SOCKS_H */
 diff --git a/lib/transfer.c b/lib/transfer.c
-index 3f0f2157ae..18bd8c26de 100644
+index 3f0f2157ae..a63dbe910c 100644
 --- a/lib/transfer.c
 +++ b/lib/transfer.c
 @@ -74,7 +74,25 @@
@@ -8757,7 +8803,7 @@ index 3f0f2157ae..18bd8c26de 100644
       ((!data->req.no_body && !data->req.done) ||
        (conn->scheme->protocol & PROTO_FAMILY_HTTP))
  #ifndef CURL_DISABLE_RTSP
-@@ -639,9 +660,10 @@ CURLcode Curl_retry_request(struct Curl_easy *data, char **url)
+@@ -639,23 +660,30 @@ CURLcode Curl_retry_request(struct Curl_easy *data, char **url)
    }
    if(retry) {
  #define CONN_MAX_RETRIES 5
@@ -8768,8 +8814,35 @@ index 3f0f2157ae..18bd8c26de 100644
 -            CONN_MAX_RETRIES);
 +            max_retries);
        data->state.retrycount = 0;
++      data->state.retry_same_conn = FALSE;
        return CURLE_SEND_ERROR;
      }
+-    infof(data, "Connection died, retrying a fresh connect (retry count: %d)",
+-          data->state.retrycount);
+     *url = Curl_bufref_dup(&data->state.url);
+     if(!*url)
+       return CURLE_OUT_OF_MEMORY;
+ 
+-    connclose(conn); /* close this connection */
+-    conn->bits.retry = TRUE; /* mark this as a connection we are about to
+-                                retry. Marking it this way should prevent i.e
+-                                HTTP transfers to return error because nothing
+-                                has been transferred! */
++    if(data->state.retry_same_conn)
++      infof(data, "Retrying on the same connection (retry count: %d)",
++            data->state.retrycount);
++    else {
++      infof(data, "Connection died, retrying a fresh connect "
++                  "(retry count: %d)", data->state.retrycount);
++      connclose(conn); /* close this connection */
++      conn->bits.retry = TRUE; /* mark this as a connection we are about to
++                                  retry. Marking it this way should prevent
++                                  i.e HTTP transfers to return error because
++                                  nothing has been transferred! */
++    }
+     Curl_creader_set_rewind(data, TRUE);
+   }
+   return CURLE_OK;
 diff --git a/lib/transfer.h b/lib/transfer.h
 index 0ad0d549ed..9bd7bfb3dc 100644
 --- a/lib/transfer.h
@@ -9058,7 +9131,7 @@ index b189d52841..7c7b2633e1 100644
  
  #endif /* USE_HTTP2 || USE_HTTP3 */
 diff --git a/lib/urldata.h b/lib/urldata.h
-index 249331d30b..2ebf47706a 100644
+index 249331d30b..0be0447e11 100644
 --- a/lib/urldata.h
 +++ b/lib/urldata.h
 @@ -182,6 +182,7 @@ struct ConnectBits {
@@ -9163,7 +9236,15 @@ index 249331d30b..2ebf47706a 100644
  #endif
    uint16_t followlocation; /* redirect counter */
    uint8_t retrycount; /* number of retries on a new connection, up to
-@@ -706,6 +745,8 @@ enum dupstring {
+@@ -644,6 +683,7 @@ struct UrlState {
+   BIT(really_alive); /* transfer is really alive in multi, passed INIT */
+   BIT(this_is_a_follow); /* this is a followed Location: request */
+   BIT(refused_stream); /* this was refused, try again */
++  BIT(retry_same_conn); /* retry refused_stream on the same connection */
+   BIT(errorbuf); /* Set to TRUE if the error buffer is already filled in.
+                     This must be set to FALSE every time _easy_perform() is
+                     called. */
+@@ -706,6 +746,8 @@ enum dupstring {
    STRING_SSL_CRLFILE,     /* CRL file to check certificate */
    STRING_SSL_ISSUERCERT,  /* issuer cert file to check certificate */
    STRING_SERVICE_NAME,    /* Service name */
@@ -9172,7 +9253,7 @@ index 249331d30b..2ebf47706a 100644
  #ifndef CURL_DISABLE_PROXY
    STRING_CERT_PROXY,      /* client certificate filename */
    STRING_CERT_TYPE_PROXY, /* format for certificate (default: PEM)*/
-@@ -794,6 +835,7 @@ enum dupstring {
+@@ -794,6 +836,7 @@ enum dupstring {
    STRING_DNS_LOCAL_IP6,
  #endif
    STRING_SSL_EC_CURVES,
@@ -9180,7 +9261,7 @@ index 249331d30b..2ebf47706a 100644
  #ifndef CURL_DISABLE_AWS
    STRING_AWS_SIGV4, /* Parameters for V4 signature */
  #endif
-@@ -807,6 +849,24 @@ enum dupstring {
+@@ -807,6 +850,24 @@ enum dupstring {
  #endif
    STRING_ECH_CONFIG,            /* CURLOPT_ECH_CONFIG */
    STRING_ECH_PUBLIC,            /* CURLOPT_ECH_PUBLIC */
@@ -9205,7 +9286,7 @@ index 249331d30b..2ebf47706a 100644
    STRING_SSL_SIGNATURE_ALGORITHMS, /* CURLOPT_SSL_SIGNATURE_ALGORITHMS */
  
    STRING_LAST /* not used, an end-of-list marker */
-@@ -881,6 +941,8 @@ struct UserDefined {
+@@ -881,6 +942,8 @@ struct UserDefined {
                                  download */
    curl_off_t set_resume_from;  /* continue [ftp] transfer from here */
    struct curl_slist *headers; /* linked list of extra headers */
@@ -9214,7 +9295,7 @@ index 249331d30b..2ebf47706a 100644
    struct curl_httppost *httppost;  /* linked list of old POST data */
  #if !defined(CURL_DISABLE_MIME) || !defined(CURL_DISABLE_FORM_API)
    curl_mimepart *mimepostp;  /* MIME/POST data. */
-@@ -1048,6 +1110,7 @@ struct UserDefined {
+@@ -1048,6 +1111,7 @@ struct UserDefined {
    BIT(sep_headers);     /* handle host and proxy headers separately */
  #ifndef CURL_DISABLE_COOKIES
    BIT(cookiesession);   /* new cookie session? */
@@ -9222,7 +9303,7 @@ index 249331d30b..2ebf47706a 100644
  #endif
    BIT(crlf);            /* convert crlf on ftp upload(?) */
  #ifdef USE_SSH
-@@ -1064,6 +1127,7 @@ struct UserDefined {
+@@ -1064,6 +1128,7 @@ struct UserDefined {
    BIT(get_filetime);     /* get the time and get of the remote file */
  #ifndef CURL_DISABLE_PROXY
    BIT(tunnel_thru_httpproxy); /* use CONNECT through an HTTP proxy */
@@ -9230,7 +9311,7 @@ index 249331d30b..2ebf47706a 100644
  #endif
    BIT(prefer_ascii);     /* ASCII rather than binary */
    BIT(remote_append);    /* append, not overwrite, on upload */
-@@ -1107,7 +1171,18 @@ struct UserDefined {
+@@ -1107,7 +1172,18 @@ struct UserDefined {
    BIT(sasl_ir);         /* Enable/disable SASL initial response */
    BIT(tcp_keepalive);  /* use TCP keepalives */
    BIT(tcp_fastopen);   /* use TCP Fast Open */
@@ -9249,7 +9330,7 @@ index 249331d30b..2ebf47706a 100644
    BIT(path_as_is);     /* allow dotdots? */
    BIT(pipewait);       /* wait for multiplex status before starting a new
                            connection */
-@@ -1132,7 +1207,24 @@ struct UserDefined {
+@@ -1132,7 +1208,25 @@ struct UserDefined {
  #ifndef CURL_DISABLE_WEBSOCKETS
    BIT(ws_raw_mode);
    BIT(ws_no_auto_pong);
@@ -9271,6 +9352,7 @@ index 249331d30b..2ebf47706a 100644
 +  BIT(h2_goaway_no_debug_data);
 +  BIT(h2_hpack_firefox);
 +  BIT(h2_ping_firefox);
++  BIT(h2_refused_same_conn);
 +  BIT(stream_exclusive); /* HTTP/2 dependency is exclusive */
    BIT(post301); /* keep POSTs as POSTs after a 301 request */
    BIT(post302); /* keep POSTs as POSTs after a 302 request */
