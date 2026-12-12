@@ -915,7 +915,7 @@ index 0000000000..ecaa58a00e
 +git df curl-8_23_0 -- . ':(exclude)tests/**' > chrome.patch
 +mv chrome.patch ../curl-impersonate/patches/curl.patch
 diff --git a/include/curl/curl.h b/include/curl/curl.h
-index ccc9a09ac8..2f36b92a65 100644
+index ccc9a09ac8..4a2b4ca093 100644
 --- a/include/curl/curl.h
 +++ b/include/curl/curl.h
 @@ -187,6 +187,10 @@ typedef enum {
@@ -941,7 +941,7 @@ index ccc9a09ac8..2f36b92a65 100644
  /*
   * All CURLOPT_* values.
   */
-@@ -2288,6 +2297,248 @@ typedef enum {
+@@ -2288,6 +2297,255 @@ typedef enum {
    /* Space-separated list of components to sign for HTTP Message Signatures */
    CURLOPT(CURLOPT_HTTPSIG_HEADERS, CURLOPTTYPE_STRINGPOINT, 332),
  
@@ -1187,10 +1187,17 @@ index ccc9a09ac8..2f36b92a65 100644
 +   * 0 or 1. */
 +  CURLOPT(CURLOPT_H2_RST_CANCEL, CURLOPTTYPE_LONG, 1114),
 +
++  /* curl-impersonate: A CURLOPT_CONNECT_ONLY transfer whose connection
++   * negotiates HTTP/2 sends GOAWAY(last stream 0, NO_ERROR) right after its
++   * preface, before reading anything, and the connection is closed when the
++   * transfer is done, as Firefox closes a new connection whose request went
++   * to a coalesced connection meanwhile. 0 or 1. */
++  CURLOPT(CURLOPT_H2_CONNECT_ONLY_GOAWAY, CURLOPTTYPE_LONG, 1115),
++
    CURLOPT_LASTENTRY /* the last unused */
  } CURLoption;
  
-@@ -3022,7 +3273,17 @@ typedef enum {
+@@ -3022,7 +3280,17 @@ typedef enum {
    CURLINFO_HTTPAUTH_USED    = CURLINFO_LONG + 69,
    CURLINFO_PROXYAUTH_USED   = CURLINFO_LONG + 70,
    CURLINFO_SIZE_DELIVERED   = CURLINFO_OFF_T + 71,
@@ -2401,7 +2408,7 @@ index 9d467f4c4b..98ac05f93f 100644
    CURL_EAPI_LEAVE(&guard);
  }
 diff --git a/lib/easyoptions.c b/lib/easyoptions.c
-index 1643ec3256..0fd923f4e1 100644
+index 1643ec3256..8cbff119b6 100644
 --- a/lib/easyoptions.c
 +++ b/lib/easyoptions.c
 @@ -54,6 +54,7 @@ const struct curl_easyoption Curl_easyopts[] = {
@@ -2428,13 +2435,15 @@ index 1643ec3256..0fd923f4e1 100644
    { "FRESH_CONNECT", CURLOPT_FRESH_CONNECT, CURLOT_LONG, 0 },
    { "FTPAPPEND", CURLOPT_APPEND, CURLOT_LONG, CURLOT_FLAG_ALIAS },
    { "FTPLISTONLY", CURLOPT_DIRLISTONLY, CURLOT_LONG, CURLOT_FLAG_ALIAS },
-@@ -119,6 +122,18 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -119,6 +122,20 @@ const struct curl_easyoption Curl_easyopts[] = {
    { "FTP_USE_EPSV", CURLOPT_FTP_USE_EPSV, CURLOT_LONG, 0 },
    { "FTP_USE_PRET", CURLOPT_FTP_USE_PRET, CURLOT_LONG, 0 },
    { "GSSAPI_DELEGATION", CURLOPT_GSSAPI_DELEGATION, CURLOT_VALUES, 0 },
 +  { "H2_CLOSE_ON_READ_ERROR", CURLOPT_H2_CLOSE_ON_READ_ERROR,
 +    CURLOT_LONG, 0 },
 +  { "H2_COALESCE", CURLOPT_H2_COALESCE, CURLOT_LONG, 0 },
++  { "H2_CONNECT_ONLY_GOAWAY", CURLOPT_H2_CONNECT_ONLY_GOAWAY,
++    CURLOT_LONG, 0 },
 +  { "H2_FIRST_STREAM_ID", CURLOPT_H2_FIRST_STREAM_ID, CURLOT_LONG, 0 },
 +  { "H2_GOAWAY_NO_DEBUG_DATA", CURLOPT_H2_GOAWAY_NO_DEBUG_DATA,
 +    CURLOT_LONG, 0 },
@@ -2447,7 +2456,7 @@ index 1643ec3256..0fd923f4e1 100644
    { "HAPPY_EYEBALLS_TIMEOUT_MS", CURLOPT_HAPPY_EYEBALLS_TIMEOUT_MS,
      CURLOT_LONG, 0 },
    { "HAPROXYPROTOCOL", CURLOPT_HAPROXYPROTOCOL, CURLOT_LONG, 0 },
-@@ -135,9 +150,29 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -135,9 +152,29 @@ const struct curl_easyoption Curl_easyopts[] = {
    { "HSTS_CTRL", CURLOPT_HSTS_CTRL, CURLOT_LONG, 0 },
    { "HTTP09_ALLOWED", CURLOPT_HTTP09_ALLOWED, CURLOT_LONG, 0 },
    { "HTTP200ALIASES", CURLOPT_HTTP200ALIASES, CURLOT_SLIST, 0 },
@@ -2477,7 +2486,7 @@ index 1643ec3256..0fd923f4e1 100644
    { "HTTPPOST", CURLOPT_HTTPPOST, CURLOT_OBJECT, 0 },
    { "HTTPPROXYTUNNEL", CURLOPT_HTTPPROXYTUNNEL, CURLOT_LONG, 0 },
    { "HTTPSIG_ALGORITHM", CURLOPT_HTTPSIG_ALGORITHM, CURLOT_VALUES, 0 },
-@@ -149,6 +184,7 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -149,6 +186,7 @@ const struct curl_easyoption Curl_easyopts[] = {
      CURLOT_LONG, 0 },
    { "HTTP_VERSION", CURLOPT_HTTP_VERSION, CURLOT_VALUES, 0 },
    { "IGNORE_CONTENT_LENGTH", CURLOPT_IGNORE_CONTENT_LENGTH, CURLOT_LONG, 0 },
@@ -2485,7 +2494,7 @@ index 1643ec3256..0fd923f4e1 100644
    { "INFILE", CURLOPT_READDATA, CURLOT_CBPTR, CURLOT_FLAG_ALIAS },
    { "INFILESIZE", CURLOPT_INFILESIZE, CURLOT_LONG, 0 },
    { "INFILESIZE_LARGE", CURLOPT_INFILESIZE_LARGE, CURLOT_OFF_T, 0 },
-@@ -227,6 +263,8 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -227,6 +265,8 @@ const struct curl_easyoption Curl_easyopts[] = {
    { "PROXY_CAINFO", CURLOPT_PROXY_CAINFO, CURLOT_STRING, 0 },
    { "PROXY_CAINFO_BLOB", CURLOPT_PROXY_CAINFO_BLOB, CURLOT_BLOB, 0 },
    { "PROXY_CAPATH", CURLOPT_PROXY_CAPATH, CURLOT_STRING, 0 },
@@ -2494,7 +2503,7 @@ index 1643ec3256..0fd923f4e1 100644
    { "PROXY_CRLFILE", CURLOPT_PROXY_CRLFILE, CURLOT_STRING, 0 },
    { "PROXY_ISSUERCERT", CURLOPT_PROXY_ISSUERCERT, CURLOT_STRING, 0 },
    { "PROXY_ISSUERCERT_BLOB", CURLOPT_PROXY_ISSUERCERT_BLOB, CURLOT_BLOB, 0 },
-@@ -255,6 +293,11 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -255,6 +295,11 @@ const struct curl_easyoption Curl_easyopts[] = {
    { "PROXY_TRANSFER_MODE", CURLOPT_PROXY_TRANSFER_MODE, CURLOT_LONG, 0 },
    { "PUT", CURLOPT_PUT, CURLOT_LONG, 0 },
    { "QUICK_EXIT", CURLOPT_QUICK_EXIT, CURLOT_LONG, 0 },
@@ -2506,7 +2515,7 @@ index 1643ec3256..0fd923f4e1 100644
    { "QUOTE", CURLOPT_QUOTE, CURLOT_SLIST, 0 },
    { "RANDOM_FILE", CURLOPT_RANDOM_FILE, CURLOT_STRING, 0 },
    { "RANGE", CURLOPT_RANGE, CURLOT_STRING, 0 },
-@@ -270,6 +313,7 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -270,6 +315,7 @@ const struct curl_easyoption Curl_easyopts[] = {
      CURLOT_FUNCTION, 0 },
    { "RESUME_FROM", CURLOPT_RESUME_FROM, CURLOT_LONG, 0 },
    { "RESUME_FROM_LARGE", CURLOPT_RESUME_FROM_LARGE, CURLOT_OFF_T, 0 },
@@ -2514,7 +2523,7 @@ index 1643ec3256..0fd923f4e1 100644
    { "RTSPHEADER", CURLOPT_HTTPHEADER, CURLOT_SLIST, CURLOT_FLAG_ALIAS },
    { "RTSP_CLIENT_CSEQ", CURLOPT_RTSP_CLIENT_CSEQ, CURLOT_LONG, 0 },
    { "RTSP_REQUEST", CURLOPT_RTSP_REQUEST, CURLOT_VALUES, 0 },
-@@ -293,6 +337,7 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -293,6 +339,7 @@ const struct curl_easyoption Curl_easyopts[] = {
    { "SOCKS5_GSSAPI_NEC", CURLOPT_SOCKS5_GSSAPI_NEC, CURLOT_LONG, 0 },
    { "SOCKS5_GSSAPI_SERVICE", CURLOPT_SOCKS5_GSSAPI_SERVICE,
      CURLOT_STRING, 0 },
@@ -2522,7 +2531,7 @@ index 1643ec3256..0fd923f4e1 100644
    { "SSH_AUTH_TYPES", CURLOPT_SSH_AUTH_TYPES, CURLOT_VALUES, 0 },
    { "SSH_COMPRESSION", CURLOPT_SSH_COMPRESSION, CURLOT_LONG, 0 },
    { "SSH_HOSTKEYDATA", CURLOPT_SSH_HOSTKEYDATA, CURLOT_CBPTR, 0 },
-@@ -317,23 +362,30 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -317,23 +364,30 @@ const struct curl_easyoption Curl_easyopts[] = {
    { "SSLKEYTYPE", CURLOPT_SSLKEYTYPE, CURLOT_STRING, 0 },
    { "SSLKEY_BLOB", CURLOPT_SSLKEY_BLOB, CURLOT_BLOB, 0 },
    { "SSLVERSION", CURLOPT_SSLVERSION, CURLOT_VALUES, 0 },
@@ -2553,7 +2562,7 @@ index 1643ec3256..0fd923f4e1 100644
    { "STREAM_WEIGHT", CURLOPT_STREAM_WEIGHT, CURLOT_LONG, 0 },
    { "SUPPRESS_CONNECT_HEADERS", CURLOPT_SUPPRESS_CONNECT_HEADERS,
      CURLOT_LONG, 0 },
-@@ -355,6 +407,24 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -355,6 +409,24 @@ const struct curl_easyoption Curl_easyopts[] = {
    { "TLSAUTH_PASSWORD", CURLOPT_TLSAUTH_PASSWORD, CURLOT_STRING, 0 },
    { "TLSAUTH_TYPE", CURLOPT_TLSAUTH_TYPE, CURLOT_STRING, 0 },
    { "TLSAUTH_USERNAME", CURLOPT_TLSAUTH_USERNAME, CURLOT_STRING, 0 },
@@ -2578,7 +2587,7 @@ index 1643ec3256..0fd923f4e1 100644
    { "TRAILERDATA", CURLOPT_TRAILERDATA, CURLOT_CBPTR, 0 },
    { "TRAILERFUNCTION", CURLOPT_TRAILERFUNCTION, CURLOT_FUNCTION, 0 },
    { "TRANSFERTEXT", CURLOPT_TRANSFERTEXT, CURLOT_LONG, 0 },
-@@ -375,7 +445,12 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -375,7 +447,12 @@ const struct curl_easyoption Curl_easyopts[] = {
    { "WRITEDATA", CURLOPT_WRITEDATA, CURLOT_CBPTR, 0 },
    { "WRITEFUNCTION", CURLOPT_WRITEFUNCTION, CURLOT_FUNCTION, 0 },
    { "WRITEHEADER", CURLOPT_HEADERDATA, CURLOT_CBPTR, CURLOT_FLAG_ALIAS },
@@ -2591,12 +2600,12 @@ index 1643ec3256..0fd923f4e1 100644
    { "XFERINFODATA", CURLOPT_XFERINFODATA, CURLOT_CBPTR, 0 },
    { "XFERINFOFUNCTION", CURLOPT_XFERINFOFUNCTION, CURLOT_FUNCTION, 0 },
    { "XOAUTH2_BEARER", CURLOPT_XOAUTH2_BEARER, CURLOT_STRING, 0 },
-@@ -389,6 +464,6 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -389,6 +466,6 @@ const struct curl_easyoption Curl_easyopts[] = {
   */
  int Curl_easyopts_check(void)
  {
 -  return (CURLOPT_LASTENTRY % 10000) != (332 + 1);
-+  return (CURLOPT_LASTENTRY % 10000) != (1114 + 1);
++  return (CURLOPT_LASTENTRY % 10000) != (1115 + 1);
  }
  #endif
 diff --git a/lib/getinfo.c b/lib/getinfo.c
@@ -3460,7 +3469,7 @@ index 016e42c3bd..7e4b13ba08 100644
    }
  
 diff --git a/lib/http2.c b/lib/http2.c
-index 9010179e57..fc2cc6cfa5 100644
+index 9010179e57..f9fc3c631a 100644
 --- a/lib/http2.c
 +++ b/lib/http2.c
 @@ -46,6 +46,7 @@
@@ -4239,7 +4248,38 @@ index 9010179e57..fc2cc6cfa5 100644
    /* all set, traffic will be send on connect */
    result = CURLE_OK;
    CURL_TRC_CF(data, cf, "[0] created h2 session%s",
-@@ -2656,6 +3033,98 @@ static CURLcode http2_data_pause(struct Curl_cfilter *cf,
+@@ -2552,6 +2929,30 @@ static CURLcode cf_h2_connect(struct Curl_cfilter *cf,
+   if(result && (result != CURLE_AGAIN))
+     goto out;
+ 
++  /* curl-impersonate: Firefox starts the session of a connection whose
++   * transaction went to a coalesced connection meanwhile
++   * (Http2Session::SendHello), then finds that connection
++   * (nsHttpConnectionMgr::UpdateCoalescingForNewConn) and, as the new one
++   * has no streams, closes it with GOAWAY at once (Http2Session::DontReuse,
++   * Close), without reading anything from the server. */
++  if(first_time && cf->conn->bits.connect_only &&
++     data->set.h2_connect_only_goaway) {
++    int rv;
++    ctx->sent_goaway = TRUE;
++    rv = nghttp2_submit_goaway(ctx->h2, NGHTTP2_FLAG_NONE, 0,
++                               NGHTTP2_NO_ERROR, NULL, 0);
++    if(rv) {
++      failf(data, "nghttp2_submit_goaway() failed: %s(%d)",
++            nghttp2_strerror(rv), rv);
++      result = CURLE_SEND_ERROR;
++      goto out;
++    }
++    result = h2_progress_egress(cf, data);
++    if(result && (result != CURLE_AGAIN))
++      goto out;
++    connclose(cf->conn);
++  }
++
+   *done = TRUE;
+   cf->connected = TRUE;
+   result = CURLE_OK;
+@@ -2656,6 +3057,98 @@ static CURLcode http2_data_pause(struct Curl_cfilter *cf,
    return CURLE_OK;
  }
  
@@ -4338,7 +4378,7 @@ index 9010179e57..fc2cc6cfa5 100644
  static CURLcode cf_h2_cntrl(struct Curl_cfilter *cf,
                              struct Curl_easy *data,
                              int event, int arg1, void *arg2)
-@@ -2663,8 +3132,6 @@ static CURLcode cf_h2_cntrl(struct Curl_cfilter *cf,
+@@ -2663,8 +3156,6 @@ static CURLcode cf_h2_cntrl(struct Curl_cfilter *cf,
    CURLcode result = CURLE_OK;
    struct cf_call_data save;
  
@@ -4347,7 +4387,7 @@ index 9010179e57..fc2cc6cfa5 100644
    CF_DATA_SAVE(save, cf, data);
    switch(event) {
    case CF_CTRL_DATA_SETUP:
-@@ -2684,6 +3151,9 @@ static CURLcode cf_h2_cntrl(struct Curl_cfilter *cf,
+@@ -2684,6 +3175,9 @@ static CURLcode cf_h2_cntrl(struct Curl_cfilter *cf,
        Curl_conn_set_multiplex(cf->conn);
      }
      break;
@@ -7577,7 +7617,7 @@ index 51672bfe00..5ca940a91d 100644
        data->req.eos_sent = TRUE;
      if(*pnwritten) {
 diff --git a/lib/setopt.c b/lib/setopt.c
-index dff8a6dc12..d295a1f951 100644
+index dff8a6dc12..664b0acf7e 100644
 --- a/lib/setopt.c
 +++ b/lib/setopt.c
 @@ -45,8 +45,10 @@
@@ -7800,7 +7840,7 @@ index dff8a6dc12..d295a1f951 100644
        result = CURLE_BAD_FUNCTION_ARGUMENT;
      else
        s->http_follow_mode = (unsigned char)arg;
-@@ -1037,6 +1190,104 @@ static CURLcode setopt_long_http(struct Curl_easy *data, CURLoption option,
+@@ -1037,6 +1190,111 @@ static CURLcode setopt_long_http(struct Curl_easy *data, CURLoption option,
      return httpauth(data, FALSE, (unsigned long)arg);
    case CURLOPT_HTTP_VERSION:
      return setopt_HTTP_VERSION(data, arg);
@@ -7849,6 +7889,13 @@ index dff8a6dc12..d295a1f951 100644
 +  case CURLOPT_H2_COALESCE:
 +#ifdef USE_HTTP2
 +    s->h2_coalesce = !!arg;
++    break;
++#else
++    return CURLE_NOT_BUILT_IN;
++#endif
++  case CURLOPT_H2_CONNECT_ONLY_GOAWAY:
++#ifdef USE_HTTP2
++    s->h2_connect_only_goaway = !!arg;
 +    break;
 +#else
 +    return CURLE_NOT_BUILT_IN;
@@ -7905,7 +7952,7 @@ index dff8a6dc12..d295a1f951 100644
    case CURLOPT_EXPECT_100_TIMEOUT_MS:
      result = value_range(&arg, 0, 0, 0xffff);
      if(!result)
-@@ -1167,8 +1418,16 @@ static CURLcode setopt_long_proto(struct Curl_easy *data, CURLoption option,
+@@ -1167,8 +1425,16 @@ static CURLcode setopt_long_proto(struct Curl_easy *data, CURLoption option,
      break;
  #ifndef CURL_DISABLE_WEBSOCKETS
    case CURLOPT_WS_OPTIONS:
@@ -7922,7 +7969,7 @@ index dff8a6dc12..d295a1f951 100644
      break;
  #endif
    default:
-@@ -1352,6 +1611,23 @@ static CURLcode setopt_slist(struct Curl_easy *data, CURLoption option,
+@@ -1352,6 +1618,23 @@ static CURLcode setopt_slist(struct Curl_easy *data, CURLoption option,
       */
      s->headers = slist;
      break;
@@ -7946,7 +7993,7 @@ index dff8a6dc12..d295a1f951 100644
  #endif
  #ifndef CURL_DISABLE_TELNET
    case CURLOPT_TELNETOPTIONS:
-@@ -1463,6 +1739,9 @@ static CURLcode setopt_pointers(struct Curl_easy *data, CURLoption option,
+@@ -1463,6 +1746,9 @@ static CURLcode setopt_pointers(struct Curl_easy *data, CURLoption option,
  #ifndef CURL_DISABLE_MIME
    case CURLOPT_MIMEPOST:
      result = setopt_mimepost(data, va_arg(param, curl_mime *));
@@ -7956,7 +8003,7 @@ index dff8a6dc12..d295a1f951 100644
      break;
  #endif /* !CURL_DISABLE_MIME */
  #endif /* !CURL_DISABLE_HTTP || !CURL_DISABLE_SMTP || !CURL_DISABLE_IMAP */
-@@ -1980,6 +2259,9 @@ static CURLcode setopt_cptr_ssl(struct Curl_easy *data, CURLoption option,
+@@ -1980,6 +2266,9 @@ static CURLcode setopt_cptr_ssl(struct Curl_easy *data, CURLoption option,
      if(Curl_ssl_supports(data, SSLSUPP_SSL_EC_CURVES))
        return Curl_setstropt(data, STRING_SSL_EC_CURVES, ptr);
      return CURLE_NOT_BUILT_IN;
@@ -7966,7 +8013,7 @@ index dff8a6dc12..d295a1f951 100644
    case CURLOPT_SSL_SIGNATURE_ALGORITHMS:
      /*
       * Set accepted signature algorithms.
-@@ -2489,6 +2771,107 @@ static CURLcode setopt_cptr_misc(struct Curl_easy *data, CURLoption option,
+@@ -2489,6 +2778,107 @@ static CURLcode setopt_cptr_misc(struct Curl_easy *data, CURLoption option,
    return result;
  }
  
@@ -8074,7 +8121,7 @@ index dff8a6dc12..d295a1f951 100644
  static CURLcode setopt_cptr(struct Curl_easy *data, CURLoption option,
                              char *ptr)
  {
-@@ -2500,6 +2883,7 @@ static CURLcode setopt_cptr(struct Curl_easy *data, CURLoption option,
+@@ -2500,6 +2890,7 @@ static CURLcode setopt_cptr(struct Curl_easy *data, CURLoption option,
  #if defined(USE_SSL) || defined(USE_SSH)
      setopt_cptr_ssl,
  #endif
@@ -8082,7 +8129,7 @@ index dff8a6dc12..d295a1f951 100644
  #ifndef CURL_DISABLE_PROXY
      setopt_cptr_proxy,
  #endif
-@@ -2889,6 +3273,9 @@ CURLcode Curl_vsetopt(struct Curl_easy *data, CURLoption option, va_list param)
+@@ -2889,6 +3280,9 @@ CURLcode Curl_vsetopt(struct Curl_easy *data, CURLoption option, va_list param)
         way than being listed explicitly */
      switch(option) {
      case CURLOPT_HTTPHEADER:
@@ -9225,7 +9272,7 @@ index b189d52841..7c7b2633e1 100644
  
  #endif /* USE_HTTP2 || USE_HTTP3 */
 diff --git a/lib/urldata.h b/lib/urldata.h
-index 249331d30b..be51cba1d7 100644
+index 249331d30b..bf3b1f10f9 100644
 --- a/lib/urldata.h
 +++ b/lib/urldata.h
 @@ -182,6 +182,7 @@ struct ConnectBits {
@@ -9425,7 +9472,7 @@ index 249331d30b..be51cba1d7 100644
    BIT(path_as_is);     /* allow dotdots? */
    BIT(pipewait);       /* wait for multiplex status before starting a new
                            connection */
-@@ -1132,7 +1209,28 @@ struct UserDefined {
+@@ -1132,7 +1209,29 @@ struct UserDefined {
  #ifndef CURL_DISABLE_WEBSOCKETS
    BIT(ws_raw_mode);
    BIT(ws_no_auto_pong);
@@ -9446,6 +9493,7 @@ index 249331d30b..be51cba1d7 100644
 +  BIT(retry_unsent_only);
 +  BIT(h2_coalesce);
 +  BIT(h2_close_on_read_error);
++  BIT(h2_connect_only_goaway);
 +  BIT(h2_goaway_no_debug_data);
 +  BIT(h2_hpack_firefox);
 +  BIT(h2_ping_firefox);
