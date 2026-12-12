@@ -226,7 +226,7 @@ index 6b3bb4506..58980e765 100644
  #if defined(__cplusplus)
  } /* extern C */
 diff --git a/include/openssl/ssl.h b/include/openssl/ssl.h
-index 5c6d17ad2..4a876c057 100644
+index 5c6d17ad2..672b201f2 100644
 --- a/include/openssl/ssl.h
 +++ b/include/openssl/ssl.h
 @@ -1732,6 +1732,18 @@ OPENSSL_EXPORT int SSL_CTX_set_strict_cipher_list(SSL_CTX *ctx,
@@ -270,7 +270,7 @@ index 5c6d17ad2..4a876c057 100644
  // SSL_max_seal_overhead returns the maximum overhead, in bytes, of sealing a
  // record with `ssl`.
  OPENSSL_EXPORT size_t SSL_max_seal_overhead(const SSL *ssl);
-@@ -5863,6 +5883,44 @@ OPENSSL_EXPORT int SSL_CTX_set1_sigalgs_list(SSL_CTX *ctx, const char *str);
+@@ -5863,6 +5883,50 @@ OPENSSL_EXPORT int SSL_CTX_set1_sigalgs_list(SSL_CTX *ctx, const char *str);
  // more convenient to codesearch for specific algorithm values.
  OPENSSL_EXPORT int SSL_set1_sigalgs_list(SSL *ssl, const char *str);
  
@@ -310,12 +310,18 @@ index 5c6d17ad2..4a876c057 100644
 +// Firefox does.
 +OPENSSL_EXPORT void SSL_CTX_set_key_share_reuse(SSL_CTX *ctx, int enabled);
 +
++// curl-impersonate: SSL_CTX_set_omit_ticket_on_tls13_resumption omits the
++// session_ticket extension from a ClientHello that resumes a TLS 1.3 session,
++// as NSS does.
++OPENSSL_EXPORT void SSL_CTX_set_omit_ticket_on_tls13_resumption(SSL_CTX *ctx,
++                                                               int enabled);
++
 +
 +
  #define SSL_set_app_data(s, arg) (SSL_set_ex_data(s, 0, (char *)(arg)))
  #define SSL_get_app_data(s) (SSL_get_ex_data(s, 0))
  #define SSL_SESSION_set_app_data(s, a) \
-@@ -6238,6 +6296,8 @@ OPENSSL_EXPORT int SSL_CTX_set_tlsext_status_arg(SSL_CTX *ctx, void *arg);
+@@ -6238,6 +6302,8 @@ OPENSSL_EXPORT int SSL_CTX_set_tlsext_status_arg(SSL_CTX *ctx, void *arg);
  #define SSL_CURVE_SECP384R1 SSL_GROUP_SECP384R1
  #define SSL_CURVE_SECP521R1 SSL_GROUP_SECP521R1
  #define SSL_CURVE_X25519 SSL_GROUP_X25519
@@ -528,7 +534,7 @@ index 46ba196f1..b1aa738cb 100644
    SSLImpl *const ssl = hs->ssl;
    if (!hs->selected_ech_config) {
 diff --git a/ssl/extensions.cc b/ssl/extensions.cc
-index 022714a3f..ed2230a09 100644
+index 022714a3f..b8f181196 100644
 --- a/ssl/extensions.cc
 +++ b/ssl/extensions.cc
 @@ -701,8 +701,10 @@ static bool ext_ri_add_clienthello(const SSL_HANDSHAKE *hs, CBB *out,
@@ -558,7 +564,20 @@ index 022714a3f..ed2230a09 100644
      return true;
    }
  
-@@ -2383,6 +2388,10 @@ bool ssl_setup_key_shares(SSL_HANDSHAKE *hs, uint16_t override_group_id) {
+@@ -949,6 +954,12 @@ static bool ext_ticket_add_clienthello(const SSL_HANDSHAKE *hs, CBB *out,
+     return true;
+   }
+ 
++  if (hs->config->omit_ticket_on_tls13_resumption &&
++      !ssl->s3->initial_handshake_complete && ssl->session != nullptr &&
++      ssl_session_protocol_version(ssl->session.get()) >= TLS1_3_VERSION) {
++    return true;
++  }
++
+   // Renegotiation does not participate in session resumption. However, still
+   // advertise the extension to avoid potentially breaking servers which carry
+   // over the state from the previous handshake, such as OpenSSL servers
+@@ -2383,6 +2394,10 @@ bool ssl_setup_key_shares(SSL_HANDSHAKE *hs, uint16_t override_group_id) {
    SSLImpl *const ssl = hs->ssl;
    hs->key_shares.clear();
    hs->key_share_bytes.Reset();
@@ -569,7 +588,7 @@ index 022714a3f..ed2230a09 100644
  
    // If offering a PAKE, do not set up key shares. We do not currently support
    // clients offering both PAKE and non-PAKE modes, including resumption.
-@@ -2427,24 +2436,30 @@ bool ssl_setup_key_shares(SSL_HANDSHAKE *hs, uint16_t override_group_id) {
+@@ -2427,24 +2442,30 @@ bool ssl_setup_key_shares(SSL_HANDSHAKE *hs, uint16_t override_group_id) {
    }
  
    // Run the default selection if we don't have anything better.
@@ -608,7 +627,7 @@ index 022714a3f..ed2230a09 100644
      }
      selected_key_shares.emplace(default_key_shares);
    }
-@@ -2465,19 +2480,41 @@ bool ssl_setup_key_shares(SSL_HANDSHAKE *hs, uint16_t override_group_id) {
+@@ -2465,19 +2486,41 @@ bool ssl_setup_key_shares(SSL_HANDSHAKE *hs, uint16_t override_group_id) {
      }
    }
  
@@ -653,7 +672,7 @@ index 022714a3f..ed2230a09 100644
  }
  
  static bool ext_key_share_add_clienthello(const SSL_HANDSHAKE *hs, CBB *out,
-@@ -2540,6 +2577,7 @@ bool ssl_ext_key_share_parse_serverhello(SSL_HANDSHAKE *hs,
+@@ -2540,6 +2583,7 @@ bool ssl_ext_key_share_parse_serverhello(SSL_HANDSHAKE *hs,
      return false;
    }
  
@@ -661,7 +680,7 @@ index 022714a3f..ed2230a09 100644
    hs->new_session->group_id = group_id;
    hs->key_shares.clear();
    return true;
-@@ -3272,6 +3310,27 @@ static bool ext_quic_transport_params_add_serverhello_legacy(SSL_HANDSHAKE *hs,
+@@ -3272,6 +3316,27 @@ static bool ext_quic_transport_params_add_serverhello_legacy(SSL_HANDSHAKE *hs,
  static bool ext_delegated_credential_add_clienthello(
      const SSL_HANDSHAKE *hs, CBB *out, CBB *out_compressible,
      ssl_client_hello_type_t type) {
@@ -689,7 +708,7 @@ index 022714a3f..ed2230a09 100644
    return true;
  }
  
-@@ -4071,6 +4130,42 @@ static bool ext_server_cert_type_add_serverhello(SSL_HANDSHAKE *hs, CBB *out) {
+@@ -4071,6 +4136,42 @@ static bool ext_server_cert_type_add_serverhello(SSL_HANDSHAKE *hs, CBB *out) {
    return true;
  }
  
@@ -732,7 +751,7 @@ index 022714a3f..ed2230a09 100644
  // kExtensions contains all the supported extensions.
  static const struct tls_extension kExtensions[] = {
      {
-@@ -4244,6 +4339,13 @@ static const struct tls_extension kExtensions[] = {
+@@ -4244,6 +4345,13 @@ static const struct tls_extension kExtensions[] = {
          ignore_parse_clienthello,
          ext_alps_add_serverhello,
      },
@@ -746,7 +765,7 @@ index 022714a3f..ed2230a09 100644
      {
          TLSEXT_TYPE_application_settings_old,
          ext_alps_add_clienthello_old,
-@@ -4320,12 +4422,23 @@ bool ssl_setup_extension_permutation(SSL_HANDSHAKE *hs) {
+@@ -4320,12 +4428,23 @@ bool ssl_setup_extension_permutation(SSL_HANDSHAKE *hs) {
                  "extensions_permutation type is too small");
    uint32_t seeds[kNumExtensions - 1];
    Array<uint8_t> permutation;
@@ -774,7 +793,7 @@ index 022714a3f..ed2230a09 100644
    }
    for (size_t i = kNumExtensions - 1; i > 0; i--) {
      // Set element `i` to a randomly-selected element 0 <= j <= i.
-@@ -4348,6 +4461,90 @@ static const struct tls_extension *tls_extension_find(uint32_t *out_index,
+@@ -4348,6 +4467,90 @@ static const struct tls_extension *tls_extension_find(uint32_t *out_index,
    return nullptr;
  }
  
@@ -865,7 +884,7 @@ index 022714a3f..ed2230a09 100644
  static bool add_padding_extension(CBB *cbb, uint16_t ext, size_t len) {
    CBB child;
    if (!CBB_add_u16(cbb, ext) ||  //
-@@ -4393,6 +4590,7 @@ static bool ssl_add_clienthello_tlsext_inner(SSL_HANDSHAKE *hs, CBB *out,
+@@ -4393,6 +4596,7 @@ static bool ssl_add_clienthello_tlsext_inner(SSL_HANDSHAKE *hs, CBB *out,
      size_t i = hs->extension_permutation.empty()
                     ? unpermuted
                     : hs->extension_permutation[unpermuted];
@@ -873,7 +892,7 @@ index 022714a3f..ed2230a09 100644
      const size_t len_before = CBB_len(&extensions);
      const size_t len_compressed_before = CBB_len(compressed.get());
      if (!kExtensions[i].add_clienthello(hs, &extensions, compressed.get(),
-@@ -4506,6 +4704,7 @@ bool ssl_add_clienthello_tlsext(SSL_HANDSHAKE *hs, CBB *out, CBB *out_encoded,
+@@ -4506,6 +4710,7 @@ bool ssl_add_clienthello_tlsext(SSL_HANDSHAKE *hs, CBB *out, CBB *out_encoded,
      size_t i = hs->extension_permutation.empty()
                     ? unpermuted
                     : hs->extension_permutation[unpermuted];
@@ -1089,7 +1108,7 @@ index a4a53cda6..0ab303935 100644
      CBB child;
      if (!CBB_add_u8_length_prefixed(&body, &child)) {
 diff --git a/ssl/internal.h b/ssl/internal.h
-index 30b2269ad..5c44b5795 100644
+index 30b2269ad..d75123eb6 100644
 --- a/ssl/internal.h
 +++ b/ssl/internal.h
 @@ -217,10 +217,11 @@ BSSL_NAMESPACE_BEGIN
@@ -1210,7 +1229,7 @@ index 30b2269ad..5c44b5795 100644
    // srtp_profiles is the list of configured SRTP protection profiles for
    // DTLS-SRTP.
    UniquePtr<STACK_OF(SRTP_PROTECTION_PROFILE)> srtp_profiles;
-@@ -3532,6 +3571,20 @@ struct SSL_CONFIG {
+@@ -3532,6 +3571,23 @@ struct SSL_CONFIG {
    // hardware support, and use the value in aes_hw_override_value instead.
    bool aes_hw_override : 1;
  
@@ -1228,10 +1247,13 @@ index 30b2269ad..5c44b5795 100644
 +  // curl-impersonate: See SSL_CTX_set_key_share_reuse.
 +  bool key_share_reuse = false;
 +
++  // curl-impersonate: See SSL_CTX_set_omit_ticket_on_tls13_resumption.
++  bool omit_ticket_on_tls13_resumption = false;
++
    // aes_hw_override_value is used for testing to indicate the support or lack
    // of support for AES hw. The value is only considered if `aes_hw_override` is
    // true.
-@@ -3913,6 +3966,15 @@ class SSLContext : public ssl_ctx_st, public RefCounted<SSLContext> {
+@@ -3913,6 +3969,15 @@ class SSLContext : public ssl_ctx_st, public RefCounted<SSLContext> {
  
    UniquePtr<SSLCipherPreferenceList> cipher_list;
  
@@ -1247,7 +1269,7 @@ index 30b2269ad..5c44b5795 100644
    X509_STORE *cert_store = nullptr;
    LHASH_OF(SSL_SESSION) *sessions = nullptr;
    // Most session-ids that will be cached, default is
-@@ -4147,6 +4209,10 @@ class SSLContext : public ssl_ctx_st, public RefCounted<SSLContext> {
+@@ -4147,6 +4212,10 @@ class SSLContext : public ssl_ctx_st, public RefCounted<SSLContext> {
    // available_client_cert_types inherited by SSL struct.
    InplaceVector<uint8_t, kNumCertTypes> available_client_cert_types;
  
@@ -1258,7 +1280,7 @@ index 30b2269ad..5c44b5795 100644
    // retain_only_sha256_of_client_certs is true if we should compute the SHA256
    // hash of the peer's certificate and then discard it to save memory and
    // session space. Only effective on the server side.
-@@ -4208,6 +4274,19 @@ class SSLContext : public ssl_ctx_st, public RefCounted<SSLContext> {
+@@ -4208,6 +4277,22 @@ class SSLContext : public ssl_ctx_st, public RefCounted<SSLContext> {
    // signal its sessions may be resumed across names in the server certificate.
    bool resumption_across_names_enabled : 1;
  
@@ -1274,6 +1296,9 @@ index 30b2269ad..5c44b5795 100644
 +
 +  // curl-impersonate: See SSL_CTX_set_key_share_reuse.
 +  bool key_share_reuse = false;
++
++  // curl-impersonate: See SSL_CTX_set_omit_ticket_on_tls13_resumption.
++  bool omit_ticket_on_tls13_resumption = false;
 +
   private:
    friend RefCounted;
@@ -1601,10 +1626,10 @@ index 5923110e7..aa778bc54 100644
  
  static_assert(std::size(kNamedGroups) == kNumNamedGroups,
 diff --git a/ssl/ssl_lib.cc b/ssl/ssl_lib.cc
-index e05f91bd9..d3ba9bcf7 100644
+index e05f91bd9..b4bb2810d 100644
 --- a/ssl/ssl_lib.cc
 +++ b/ssl/ssl_lib.cc
-@@ -530,6 +530,19 @@ SSL *SSL_new(SSL_CTX *ctx) {
+@@ -530,6 +530,21 @@ SSL *SSL_new(SSL_CTX *ctx) {
    ssl->config->aes_hw_override = ctx_impl->aes_hw_override;
    ssl->config->aes_hw_override_value = ctx_impl->aes_hw_override_value;
    ssl->config->compliance_policy = ctx_impl->compliance_policy;
@@ -1613,6 +1638,8 @@ index e05f91bd9..d3ba9bcf7 100644
 +  ssl->config->key_shares_limit = ctx_impl->key_shares_limit;
 +  ssl->config->ech_grease_firefox = ctx_impl->ech_grease_firefox;
 +  ssl->config->key_share_reuse = ctx_impl->key_share_reuse;
++  ssl->config->omit_ticket_on_tls13_resumption =
++      ctx_impl->omit_ticket_on_tls13_resumption;
 +
 +  if (ctx_impl->cipher_order != nullptr) {
 +    ssl->config->cipher_order.reset(
@@ -1624,7 +1651,7 @@ index e05f91bd9..d3ba9bcf7 100644
  
    if (!ssl->config->supported_group_list.CopyFrom(
            ctx_impl->supported_group_list) ||
-@@ -538,6 +551,9 @@ SSL *SSL_new(SSL_CTX *ctx) {
+@@ -538,6 +553,9 @@ SSL *SSL_new(SSL_CTX *ctx) {
        !ssl->config->alpn_client_proto_list.CopyFrom(
            ctx_impl->alpn_client_proto_list) ||
        !ssl->config->verify_sigalgs.CopyFrom(ctx_impl->verify_sigalgs) ||
@@ -1634,7 +1661,7 @@ index e05f91bd9..d3ba9bcf7 100644
        !ssl->config->accepted_peer_cert_types.TryCopyFrom(
            ctx_impl->accepted_peer_cert_types) ||
        !ssl->config->available_client_cert_types.TryCopyFrom(
-@@ -2206,22 +2222,31 @@ const char *SSL_get_cipher_list(const SSL *ssl, int n) {
+@@ -2206,22 +2224,31 @@ const char *SSL_get_cipher_list(const SSL *ssl, int n) {
    return c->name;
  }
  
@@ -1675,7 +1702,7 @@ index e05f91bd9..d3ba9bcf7 100644
  }
  
  int SSL_set_cipher_list(SSL *ssl, const char *str) {
-@@ -2313,6 +2338,38 @@ void SSL_enable_ocsp_stapling(SSL *ssl) {
+@@ -2313,6 +2340,42 @@ void SSL_enable_ocsp_stapling(SSL *ssl) {
    ssl_impl->config->ocsp_stapling_enabled = true;
  }
  
@@ -1711,10 +1738,14 @@ index e05f91bd9..d3ba9bcf7 100644
 +  FromOpaque(ctx)->key_share_reuse = !!enabled;
 +}
 +
++void SSL_CTX_set_omit_ticket_on_tls13_resumption(SSL_CTX *ctx, int enabled) {
++  FromOpaque(ctx)->omit_ticket_on_tls13_resumption = !!enabled;
++}
++
  void SSL_get0_signed_cert_timestamp_list(const SSL *ssl, const uint8_t **out,
                                           size_t *out_len) {
    SSL_SESSION *session = SSL_get_session(ssl);
-@@ -3281,6 +3338,21 @@ void SSL_CTX_set_permute_extensions(SSL_CTX *ctx, int enabled) {
+@@ -3281,6 +3344,21 @@ void SSL_CTX_set_permute_extensions(SSL_CTX *ctx, int enabled) {
    FromOpaque(ctx)->permute_extensions = !!enabled;
  }
  
