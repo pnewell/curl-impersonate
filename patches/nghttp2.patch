@@ -1,0 +1,100 @@
+diff --git a/lib/includes/nghttp2/nghttp2.h b/lib/includes/nghttp2/nghttp2.h
+index 5afd024..025a203 100644
+--- a/lib/includes/nghttp2/nghttp2.h
++++ b/lib/includes/nghttp2/nghttp2.h
+@@ -3197,6 +3197,16 @@ NGHTTP2_EXTERN void
+ nghttp2_option_set_no_rfc9113_leading_and_trailing_ws_validation(
+     nghttp2_option *option, int val);
+ 
++/**
++ * @function
++ *
++ * curl-impersonate: This option, if set to nonzero, sends every
++ * GOAWAY frame without opaque debug data, whatever the caller or the
++ * library itself passes.
++ */
++NGHTTP2_EXTERN void
++nghttp2_option_set_no_goaway_debug_data(nghttp2_option *option, int val);
++
+ /**
+  * @function
+  *
+diff --git a/lib/nghttp2_option.c b/lib/nghttp2_option.c
+index 53144b9..b172f0e 100644
+--- a/lib/nghttp2_option.c
++++ b/lib/nghttp2_option.c
+@@ -144,6 +144,12 @@ void nghttp2_option_set_no_rfc9113_leading_and_trailing_ws_validation(
+   option->no_rfc9113_leading_and_trailing_ws_validation = val;
+ }
+ 
++void nghttp2_option_set_no_goaway_debug_data(nghttp2_option *option,
++                                             int val) {
++  option->opt_set_mask |= NGHTTP2_OPT_NO_GOAWAY_DEBUG_DATA;
++  option->no_goaway_debug_data = val;
++}
++
+ void nghttp2_option_set_stream_reset_rate_limit(nghttp2_option *option,
+                                                 uint64_t burst, uint64_t rate) {
+   option->opt_set_mask |= NGHTTP2_OPT_STREAM_RESET_RATE_LIMIT;
+diff --git a/lib/nghttp2_option.h b/lib/nghttp2_option.h
+index c89cb97..4369ff0 100644
+--- a/lib/nghttp2_option.h
++++ b/lib/nghttp2_option.h
+@@ -72,6 +72,7 @@ typedef enum {
+   NGHTTP2_OPT_NO_RFC9113_LEADING_AND_TRAILING_WS_VALIDATION = 1 << 14,
+   NGHTTP2_OPT_STREAM_RESET_RATE_LIMIT = 1 << 15,
+   NGHTTP2_OPT_MAX_CONTINUATIONS = 1 << 16,
++  NGHTTP2_OPT_NO_GOAWAY_DEBUG_DATA = 1 << 17,
+ } nghttp2_option_flag;
+ 
+ /**
+@@ -148,6 +149,10 @@ struct nghttp2_option {
+    * NGHTTP2_OPT_NO_RFC9113_LEADING_AND_TRAILING_WS_VALIDATION
+    */
+   int no_rfc9113_leading_and_trailing_ws_validation;
++  /**
++   * NGHTTP2_OPT_NO_GOAWAY_DEBUG_DATA
++   */
++  int no_goaway_debug_data;
+   /**
+    * NGHTTP2_OPT_USER_RECV_EXT_TYPES
+    */
+diff --git a/lib/nghttp2_session.c b/lib/nghttp2_session.c
+index 54746fb..aae08a0 100644
+--- a/lib/nghttp2_session.c
++++ b/lib/nghttp2_session.c
+@@ -581,6 +581,11 @@ static int session_new(nghttp2_session **session_ptr,
+           NGHTTP2_OPTMASK_NO_RFC9113_LEADING_AND_TRAILING_WS_VALIDATION;
+     }
+ 
++    if ((option->opt_set_mask & NGHTTP2_OPT_NO_GOAWAY_DEBUG_DATA) &&
++        option->no_goaway_debug_data) {
++      (*session_ptr)->opt_flags |= NGHTTP2_OPTMASK_NO_GOAWAY_DEBUG_DATA;
++    }
++
+     if (option->opt_set_mask & NGHTTP2_OPT_STREAM_RESET_RATE_LIMIT) {
+       nghttp2_ratelim_init(&(*session_ptr)->stream_reset_ratelim,
+                            option->stream_reset_burst,
+@@ -7489,6 +7494,10 @@ int nghttp2_session_add_goaway(nghttp2_session *session, int32_t last_stream_id,
+     return NGHTTP2_ERR_INVALID_ARGUMENT;
+   }
+ 
++  if (session->opt_flags & NGHTTP2_OPTMASK_NO_GOAWAY_DEBUG_DATA) {
++    opaque_data_len = 0;
++  }
++
+   if (opaque_data_len) {
+     if (opaque_data_len + 8 > NGHTTP2_MAX_PAYLOADLEN) {
+       return NGHTTP2_ERR_INVALID_ARGUMENT;
+diff --git a/lib/nghttp2_session.h b/lib/nghttp2_session.h
+index ef8f7b2..6a5e750 100644
+--- a/lib/nghttp2_session.h
++++ b/lib/nghttp2_session.h
+@@ -56,6 +56,7 @@ typedef enum {
+   NGHTTP2_OPTMASK_NO_CLOSED_STREAMS = 1 << 4,
+   NGHTTP2_OPTMASK_SERVER_FALLBACK_RFC7540_PRIORITIES = 1 << 5,
+   NGHTTP2_OPTMASK_NO_RFC9113_LEADING_AND_TRAILING_WS_VALIDATION = 1 << 6,
++  NGHTTP2_OPTMASK_NO_GOAWAY_DEBUG_DATA = 1 << 7,
+ } nghttp2_optmask;
+ 
+ /*
