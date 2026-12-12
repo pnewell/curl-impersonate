@@ -915,7 +915,7 @@ index 0000000000..ecaa58a00e
 +git df curl-8_23_0 -- . ':(exclude)tests/**' > chrome.patch
 +mv chrome.patch ../curl-impersonate/patches/curl.patch
 diff --git a/include/curl/curl.h b/include/curl/curl.h
-index ccc9a09ac8..c22fca2444 100644
+index ccc9a09ac8..d0e2da615d 100644
 --- a/include/curl/curl.h
 +++ b/include/curl/curl.h
 @@ -187,6 +187,10 @@ typedef enum {
@@ -941,7 +941,7 @@ index ccc9a09ac8..c22fca2444 100644
  /*
   * All CURLOPT_* values.
   */
-@@ -2288,6 +2297,262 @@ typedef enum {
+@@ -2288,6 +2297,267 @@ typedef enum {
    /* Space-separated list of components to sign for HTTP Message Signatures */
    CURLOPT(CURLOPT_HTTPSIG_HEADERS, CURLOPTTYPE_STRINGPOINT, 332),
  
@@ -1201,10 +1201,15 @@ index ccc9a09ac8..c22fca2444 100644
 +   * 0 or 1. */
 +  CURLOPT(CURLOPT_CONN_CHECK_ON_REUSE, CURLOPTTYPE_LONG, 1116),
 +
++  /* curl-impersonate: Retry a request once on a new connection when the
++   * new connection it was to be sent on is closed or reset by the peer
++   * during the TLS handshake, as Firefox does. 0 or 1. */
++  CURLOPT(CURLOPT_RETRY_HANDSHAKE_CLOSE, CURLOPTTYPE_LONG, 1117),
++
    CURLOPT_LASTENTRY /* the last unused */
  } CURLoption;
  
-@@ -3022,7 +3287,17 @@ typedef enum {
+@@ -3022,7 +3292,17 @@ typedef enum {
    CURLINFO_HTTPAUTH_USED    = CURLINFO_LONG + 69,
    CURLINFO_PROXYAUTH_USED   = CURLINFO_LONG + 70,
    CURLINFO_SIZE_DELIVERED   = CURLINFO_OFF_T + 71,
@@ -2425,7 +2430,7 @@ index 9d467f4c4b..98ac05f93f 100644
    CURL_EAPI_LEAVE(&guard);
  }
 diff --git a/lib/easyoptions.c b/lib/easyoptions.c
-index 1643ec3256..12c801f37a 100644
+index 1643ec3256..7a899b1f2f 100644
 --- a/lib/easyoptions.c
 +++ b/lib/easyoptions.c
 @@ -54,6 +54,8 @@ const struct curl_easyoption Curl_easyopts[] = {
@@ -2533,15 +2538,17 @@ index 1643ec3256..12c801f37a 100644
    { "QUOTE", CURLOPT_QUOTE, CURLOT_SLIST, 0 },
    { "RANDOM_FILE", CURLOPT_RANDOM_FILE, CURLOT_STRING, 0 },
    { "RANGE", CURLOPT_RANGE, CURLOT_STRING, 0 },
-@@ -270,6 +316,7 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -270,6 +316,9 @@ const struct curl_easyoption Curl_easyopts[] = {
      CURLOT_FUNCTION, 0 },
    { "RESUME_FROM", CURLOPT_RESUME_FROM, CURLOT_LONG, 0 },
    { "RESUME_FROM_LARGE", CURLOPT_RESUME_FROM_LARGE, CURLOT_OFF_T, 0 },
++  { "RETRY_HANDSHAKE_CLOSE", CURLOPT_RETRY_HANDSHAKE_CLOSE,
++    CURLOT_LONG, 0 },
 +  { "RETRY_UNSENT_ONLY", CURLOPT_RETRY_UNSENT_ONLY, CURLOT_LONG, 0 },
    { "RTSPHEADER", CURLOPT_HTTPHEADER, CURLOT_SLIST, CURLOT_FLAG_ALIAS },
    { "RTSP_CLIENT_CSEQ", CURLOPT_RTSP_CLIENT_CSEQ, CURLOT_LONG, 0 },
    { "RTSP_REQUEST", CURLOPT_RTSP_REQUEST, CURLOT_VALUES, 0 },
-@@ -293,6 +340,7 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -293,6 +342,7 @@ const struct curl_easyoption Curl_easyopts[] = {
    { "SOCKS5_GSSAPI_NEC", CURLOPT_SOCKS5_GSSAPI_NEC, CURLOT_LONG, 0 },
    { "SOCKS5_GSSAPI_SERVICE", CURLOPT_SOCKS5_GSSAPI_SERVICE,
      CURLOT_STRING, 0 },
@@ -2549,7 +2556,7 @@ index 1643ec3256..12c801f37a 100644
    { "SSH_AUTH_TYPES", CURLOPT_SSH_AUTH_TYPES, CURLOT_VALUES, 0 },
    { "SSH_COMPRESSION", CURLOPT_SSH_COMPRESSION, CURLOT_LONG, 0 },
    { "SSH_HOSTKEYDATA", CURLOPT_SSH_HOSTKEYDATA, CURLOT_CBPTR, 0 },
-@@ -317,23 +365,30 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -317,23 +367,30 @@ const struct curl_easyoption Curl_easyopts[] = {
    { "SSLKEYTYPE", CURLOPT_SSLKEYTYPE, CURLOT_STRING, 0 },
    { "SSLKEY_BLOB", CURLOPT_SSLKEY_BLOB, CURLOT_BLOB, 0 },
    { "SSLVERSION", CURLOPT_SSLVERSION, CURLOT_VALUES, 0 },
@@ -2580,7 +2587,7 @@ index 1643ec3256..12c801f37a 100644
    { "STREAM_WEIGHT", CURLOPT_STREAM_WEIGHT, CURLOT_LONG, 0 },
    { "SUPPRESS_CONNECT_HEADERS", CURLOPT_SUPPRESS_CONNECT_HEADERS,
      CURLOT_LONG, 0 },
-@@ -355,6 +410,24 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -355,6 +412,24 @@ const struct curl_easyoption Curl_easyopts[] = {
    { "TLSAUTH_PASSWORD", CURLOPT_TLSAUTH_PASSWORD, CURLOT_STRING, 0 },
    { "TLSAUTH_TYPE", CURLOPT_TLSAUTH_TYPE, CURLOT_STRING, 0 },
    { "TLSAUTH_USERNAME", CURLOPT_TLSAUTH_USERNAME, CURLOT_STRING, 0 },
@@ -2605,7 +2612,7 @@ index 1643ec3256..12c801f37a 100644
    { "TRAILERDATA", CURLOPT_TRAILERDATA, CURLOT_CBPTR, 0 },
    { "TRAILERFUNCTION", CURLOPT_TRAILERFUNCTION, CURLOT_FUNCTION, 0 },
    { "TRANSFERTEXT", CURLOPT_TRANSFERTEXT, CURLOT_LONG, 0 },
-@@ -375,7 +448,12 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -375,7 +450,12 @@ const struct curl_easyoption Curl_easyopts[] = {
    { "WRITEDATA", CURLOPT_WRITEDATA, CURLOT_CBPTR, 0 },
    { "WRITEFUNCTION", CURLOPT_WRITEFUNCTION, CURLOT_FUNCTION, 0 },
    { "WRITEHEADER", CURLOPT_HEADERDATA, CURLOT_CBPTR, CURLOT_FLAG_ALIAS },
@@ -2618,12 +2625,12 @@ index 1643ec3256..12c801f37a 100644
    { "XFERINFODATA", CURLOPT_XFERINFODATA, CURLOT_CBPTR, 0 },
    { "XFERINFOFUNCTION", CURLOPT_XFERINFOFUNCTION, CURLOT_FUNCTION, 0 },
    { "XOAUTH2_BEARER", CURLOPT_XOAUTH2_BEARER, CURLOT_STRING, 0 },
-@@ -389,6 +467,6 @@ const struct curl_easyoption Curl_easyopts[] = {
+@@ -389,6 +469,6 @@ const struct curl_easyoption Curl_easyopts[] = {
   */
  int Curl_easyopts_check(void)
  {
 -  return (CURLOPT_LASTENTRY % 10000) != (332 + 1);
-+  return (CURLOPT_LASTENTRY % 10000) != (1116 + 1);
++  return (CURLOPT_LASTENTRY % 10000) != (1117 + 1);
  }
  #endif
 diff --git a/lib/getinfo.c b/lib/getinfo.c
@@ -7579,7 +7586,7 @@ index e84f04051b..738b3a8335 100644
  #define Curl_creader_set_mime(x, y) ((void)(x), CURLE_NOT_BUILT_IN)
  #endif
 diff --git a/lib/multi.c b/lib/multi.c
-index 8e2d1fd5cf..b3bc195fa0 100644
+index 8e2d1fd5cf..c6357e3135 100644
 --- a/lib/multi.c
 +++ b/lib/multi.c
 @@ -263,7 +263,8 @@ struct Curl_multi *Curl_multi_handle(uint32_t xfer_table_size,
@@ -7600,7 +7607,44 @@ index 8e2d1fd5cf..b3bc195fa0 100644
    if(handler && handler->run->follow)
      return handler->run->follow(data, newurl, type);
  
-@@ -2747,6 +2749,7 @@ static CURLMcode multi_runsingle(struct Curl_multi *multi,
+@@ -2519,6 +2521,7 @@ static CURLMcode multistate_connecting(struct Curl_easy *data,
+   if(!Curl_xfer_recv_is_paused(data)) {
+     *result = Curl_conn_connect(data, FIRSTSOCKET, FALSE, &connected);
+     if(connected && !*result) {
++      data->state.handshake_closed = FALSE;
+       if(!data->conn->bits.reuse &&
+          Curl_conn_is_multiplex(data->conn, FIRSTSOCKET)) {
+         /* new connection, can multiplex, wake pending handles */
+@@ -2529,9 +2532,28 @@ static CURLMcode multistate_connecting(struct Curl_easy *data,
+     }
+     else if(*result) {
+       /* failure detected */
++      const struct Curl_scheme *handler = data->conn->scheme;
++      char *newurl = NULL;
+       CURL_TRC_M(data, "connect failed -> %d", (int)*result);
++      if(data->state.handshake_closed) {
++        CURLcode rc = Curl_retry_request(data, &newurl);
++        if(rc)
++          *result = rc;
++      }
+       multi_posttransfer(data);
+       multi_done(data, *result, TRUE);
++      if(newurl) {
++        CURLcode rc = multi_follow(data, handler, newurl, FOLLOW_RETRY);
++        curlx_free(newurl);
++        if(!rc) {
++          /* report the retry's own error if it fails too */
++          data->state.errorbuf = FALSE;
++          multistate(data, MSTATE_SETUP);
++          *result = CURLE_OK;
++          return CURLM_CALL_MULTI_PERFORM;
++        }
++        *result = rc;
++      }
+       *stream_error = TRUE;
+       return CURLM_OK;
+     }
+@@ -2747,6 +2769,7 @@ static CURLMcode multi_runsingle(struct Curl_multi *multi,
      Curl_async_thrdd_multi_process(multi);
  #endif
      Curl_cshutdn_perform(&multi->cshutdn, multi->admin, sigpipe_ctx);
@@ -7635,7 +7679,7 @@ index 51672bfe00..5ca940a91d 100644
        data->req.eos_sent = TRUE;
      if(*pnwritten) {
 diff --git a/lib/setopt.c b/lib/setopt.c
-index dff8a6dc12..b11eebfa6b 100644
+index dff8a6dc12..94b6d67772 100644
 --- a/lib/setopt.c
 +++ b/lib/setopt.c
 @@ -45,8 +45,10 @@
@@ -7858,7 +7902,7 @@ index dff8a6dc12..b11eebfa6b 100644
        result = CURLE_BAD_FUNCTION_ARGUMENT;
      else
        s->http_follow_mode = (unsigned char)arg;
-@@ -1037,6 +1190,114 @@ static CURLcode setopt_long_http(struct Curl_easy *data, CURLoption option,
+@@ -1037,6 +1190,117 @@ static CURLcode setopt_long_http(struct Curl_easy *data, CURLoption option,
      return httpauth(data, FALSE, (unsigned long)arg);
    case CURLOPT_HTTP_VERSION:
      return setopt_HTTP_VERSION(data, arg);
@@ -7896,6 +7940,9 @@ index dff8a6dc12..b11eebfa6b 100644
 +#endif
 +  case CURLOPT_RETRY_UNSENT_ONLY:
 +    s->retry_unsent_only = !!arg;
++    break;
++  case CURLOPT_RETRY_HANDSHAKE_CLOSE:
++    s->retry_handshake_close = !!arg;
 +    break;
 +  case CURLOPT_CONN_CHECK_ON_REUSE:
 +    s->conn_check_on_reuse = !!arg;
@@ -7973,7 +8020,7 @@ index dff8a6dc12..b11eebfa6b 100644
    case CURLOPT_EXPECT_100_TIMEOUT_MS:
      result = value_range(&arg, 0, 0, 0xffff);
      if(!result)
-@@ -1167,8 +1428,16 @@ static CURLcode setopt_long_proto(struct Curl_easy *data, CURLoption option,
+@@ -1167,8 +1431,16 @@ static CURLcode setopt_long_proto(struct Curl_easy *data, CURLoption option,
      break;
  #ifndef CURL_DISABLE_WEBSOCKETS
    case CURLOPT_WS_OPTIONS:
@@ -7990,7 +8037,7 @@ index dff8a6dc12..b11eebfa6b 100644
      break;
  #endif
    default:
-@@ -1352,6 +1621,23 @@ static CURLcode setopt_slist(struct Curl_easy *data, CURLoption option,
+@@ -1352,6 +1624,23 @@ static CURLcode setopt_slist(struct Curl_easy *data, CURLoption option,
       */
      s->headers = slist;
      break;
@@ -8014,7 +8061,7 @@ index dff8a6dc12..b11eebfa6b 100644
  #endif
  #ifndef CURL_DISABLE_TELNET
    case CURLOPT_TELNETOPTIONS:
-@@ -1463,6 +1749,9 @@ static CURLcode setopt_pointers(struct Curl_easy *data, CURLoption option,
+@@ -1463,6 +1752,9 @@ static CURLcode setopt_pointers(struct Curl_easy *data, CURLoption option,
  #ifndef CURL_DISABLE_MIME
    case CURLOPT_MIMEPOST:
      result = setopt_mimepost(data, va_arg(param, curl_mime *));
@@ -8024,7 +8071,7 @@ index dff8a6dc12..b11eebfa6b 100644
      break;
  #endif /* !CURL_DISABLE_MIME */
  #endif /* !CURL_DISABLE_HTTP || !CURL_DISABLE_SMTP || !CURL_DISABLE_IMAP */
-@@ -1980,6 +2269,9 @@ static CURLcode setopt_cptr_ssl(struct Curl_easy *data, CURLoption option,
+@@ -1980,6 +2272,9 @@ static CURLcode setopt_cptr_ssl(struct Curl_easy *data, CURLoption option,
      if(Curl_ssl_supports(data, SSLSUPP_SSL_EC_CURVES))
        return Curl_setstropt(data, STRING_SSL_EC_CURVES, ptr);
      return CURLE_NOT_BUILT_IN;
@@ -8034,7 +8081,7 @@ index dff8a6dc12..b11eebfa6b 100644
    case CURLOPT_SSL_SIGNATURE_ALGORITHMS:
      /*
       * Set accepted signature algorithms.
-@@ -2489,6 +2781,107 @@ static CURLcode setopt_cptr_misc(struct Curl_easy *data, CURLoption option,
+@@ -2489,6 +2784,107 @@ static CURLcode setopt_cptr_misc(struct Curl_easy *data, CURLoption option,
    return result;
  }
  
@@ -8142,7 +8189,7 @@ index dff8a6dc12..b11eebfa6b 100644
  static CURLcode setopt_cptr(struct Curl_easy *data, CURLoption option,
                              char *ptr)
  {
-@@ -2500,6 +2893,7 @@ static CURLcode setopt_cptr(struct Curl_easy *data, CURLoption option,
+@@ -2500,6 +2896,7 @@ static CURLcode setopt_cptr(struct Curl_easy *data, CURLoption option,
  #if defined(USE_SSL) || defined(USE_SSH)
      setopt_cptr_ssl,
  #endif
@@ -8150,7 +8197,7 @@ index dff8a6dc12..b11eebfa6b 100644
  #ifndef CURL_DISABLE_PROXY
      setopt_cptr_proxy,
  #endif
-@@ -2889,6 +3283,9 @@ CURLcode Curl_vsetopt(struct Curl_easy *data, CURLoption option, va_list param)
+@@ -2889,6 +3286,9 @@ CURLcode Curl_vsetopt(struct Curl_easy *data, CURLoption option, va_list param)
         way than being listed explicitly */
      switch(option) {
      case CURLOPT_HTTPHEADER:
@@ -8903,7 +8950,7 @@ index d8e77c7f13..4ffeda15f3 100644
  
  #endif /* HEADER_CURL_SOCKS_H */
 diff --git a/lib/transfer.c b/lib/transfer.c
-index 3f0f2157ae..df81538f68 100644
+index 3f0f2157ae..86d5f35ce3 100644
 --- a/lib/transfer.c
 +++ b/lib/transfer.c
 @@ -72,9 +72,28 @@
@@ -8947,15 +8994,16 @@ index 3f0f2157ae..df81538f68 100644
      if(curl_strnequal(head->data, thisheader, thislen) &&
         Curl_headersep(head->data[thislen]))
        return head->data;
-@@ -448,6 +469,7 @@ CURLcode Curl_pretransfer(struct Curl_easy *data)
+@@ -448,6 +469,8 @@ CURLcode Curl_pretransfer(struct Curl_easy *data)
     * "Connection died, tried CONN_MAX_RETRIES times before giving up".
     * By resetting it here, we ensure each new request starts fresh. */
    data->state.retrycount = 0;
 +  data->state.is_retry = FALSE;
++  data->state.handshake_closed = FALSE;
  
    if(!CURL_EASY_STR(data, STRING_SET_URL) && !data->set.uh) {
      /* we cannot do anything without URL */
-@@ -612,6 +634,7 @@ CURLcode Curl_retry_request(struct Curl_easy *data, char **url)
+@@ -612,6 +635,7 @@ CURLcode Curl_retry_request(struct Curl_easy *data, char **url)
  
    if(conn->bits.reuse &&
       (data->req.bytecount + data->req.headerbytecount == 0) &&
@@ -8963,8 +9011,16 @@ index 3f0f2157ae..df81538f68 100644
       ((!data->req.no_body && !data->req.done) ||
        (conn->scheme->protocol & PROTO_FAMILY_HTTP))
  #ifndef CURL_DISABLE_RTSP
-@@ -639,23 +662,32 @@ CURLcode Curl_retry_request(struct Curl_easy *data, char **url)
+@@ -637,25 +661,40 @@ CURLcode Curl_retry_request(struct Curl_easy *data, char **url)
+     data->state.refused_stream = FALSE; /* clear again */
+     retry = TRUE;
    }
++  else if(data->state.handshake_closed && data->set.retry_handshake_close &&
++          !conn->bits.reuse && !data->state.retrycount) {
++    infof(data, "Connection closed during the TLS handshake, retrying");
++    retry = TRUE;
++  }
++  data->state.handshake_closed = FALSE;
    if(retry) {
  #define CONN_MAX_RETRIES 5
 -    if(data->state.retrycount++ >= CONN_MAX_RETRIES) {
@@ -9293,7 +9349,7 @@ index b189d52841..7c7b2633e1 100644
  
  #endif /* USE_HTTP2 || USE_HTTP3 */
 diff --git a/lib/urldata.h b/lib/urldata.h
-index 249331d30b..cc683f0c15 100644
+index 249331d30b..7d03803c17 100644
 --- a/lib/urldata.h
 +++ b/lib/urldata.h
 @@ -182,6 +182,7 @@ struct ConnectBits {
@@ -9398,16 +9454,18 @@ index 249331d30b..cc683f0c15 100644
  #endif
    uint16_t followlocation; /* redirect counter */
    uint8_t retrycount; /* number of retries on a new connection, up to
-@@ -644,6 +683,8 @@ struct UrlState {
+@@ -644,6 +683,10 @@ struct UrlState {
    BIT(really_alive); /* transfer is really alive in multi, passed INIT */
    BIT(this_is_a_follow); /* this is a followed Location: request */
    BIT(refused_stream); /* this was refused, try again */
 +  BIT(retry_same_conn); /* retry refused_stream on the same connection */
 +  BIT(is_retry); /* this request is a retry of the previous one */
++  BIT(handshake_closed); /* the peer closed the connection during the TLS
++                            handshake */
    BIT(errorbuf); /* Set to TRUE if the error buffer is already filled in.
                      This must be set to FALSE every time _easy_perform() is
                      called. */
-@@ -706,6 +747,8 @@ enum dupstring {
+@@ -706,6 +749,8 @@ enum dupstring {
    STRING_SSL_CRLFILE,     /* CRL file to check certificate */
    STRING_SSL_ISSUERCERT,  /* issuer cert file to check certificate */
    STRING_SERVICE_NAME,    /* Service name */
@@ -9416,7 +9474,7 @@ index 249331d30b..cc683f0c15 100644
  #ifndef CURL_DISABLE_PROXY
    STRING_CERT_PROXY,      /* client certificate filename */
    STRING_CERT_TYPE_PROXY, /* format for certificate (default: PEM)*/
-@@ -794,6 +837,7 @@ enum dupstring {
+@@ -794,6 +839,7 @@ enum dupstring {
    STRING_DNS_LOCAL_IP6,
  #endif
    STRING_SSL_EC_CURVES,
@@ -9424,7 +9482,7 @@ index 249331d30b..cc683f0c15 100644
  #ifndef CURL_DISABLE_AWS
    STRING_AWS_SIGV4, /* Parameters for V4 signature */
  #endif
-@@ -807,6 +851,24 @@ enum dupstring {
+@@ -807,6 +853,24 @@ enum dupstring {
  #endif
    STRING_ECH_CONFIG,            /* CURLOPT_ECH_CONFIG */
    STRING_ECH_PUBLIC,            /* CURLOPT_ECH_PUBLIC */
@@ -9449,7 +9507,7 @@ index 249331d30b..cc683f0c15 100644
    STRING_SSL_SIGNATURE_ALGORITHMS, /* CURLOPT_SSL_SIGNATURE_ALGORITHMS */
  
    STRING_LAST /* not used, an end-of-list marker */
-@@ -881,6 +943,8 @@ struct UserDefined {
+@@ -881,6 +945,8 @@ struct UserDefined {
                                  download */
    curl_off_t set_resume_from;  /* continue [ftp] transfer from here */
    struct curl_slist *headers; /* linked list of extra headers */
@@ -9458,7 +9516,7 @@ index 249331d30b..cc683f0c15 100644
    struct curl_httppost *httppost;  /* linked list of old POST data */
  #if !defined(CURL_DISABLE_MIME) || !defined(CURL_DISABLE_FORM_API)
    curl_mimepart *mimepostp;  /* MIME/POST data. */
-@@ -1048,6 +1112,7 @@ struct UserDefined {
+@@ -1048,6 +1114,7 @@ struct UserDefined {
    BIT(sep_headers);     /* handle host and proxy headers separately */
  #ifndef CURL_DISABLE_COOKIES
    BIT(cookiesession);   /* new cookie session? */
@@ -9466,7 +9524,7 @@ index 249331d30b..cc683f0c15 100644
  #endif
    BIT(crlf);            /* convert crlf on ftp upload(?) */
  #ifdef USE_SSH
-@@ -1064,6 +1129,7 @@ struct UserDefined {
+@@ -1064,6 +1131,7 @@ struct UserDefined {
    BIT(get_filetime);     /* get the time and get of the remote file */
  #ifndef CURL_DISABLE_PROXY
    BIT(tunnel_thru_httpproxy); /* use CONNECT through an HTTP proxy */
@@ -9474,7 +9532,7 @@ index 249331d30b..cc683f0c15 100644
  #endif
    BIT(prefer_ascii);     /* ASCII rather than binary */
    BIT(remote_append);    /* append, not overwrite, on upload */
-@@ -1107,7 +1173,18 @@ struct UserDefined {
+@@ -1107,7 +1175,18 @@ struct UserDefined {
    BIT(sasl_ir);         /* Enable/disable SASL initial response */
    BIT(tcp_keepalive);  /* use TCP keepalives */
    BIT(tcp_fastopen);   /* use TCP Fast Open */
@@ -9493,7 +9551,7 @@ index 249331d30b..cc683f0c15 100644
    BIT(path_as_is);     /* allow dotdots? */
    BIT(pipewait);       /* wait for multiplex status before starting a new
                            connection */
-@@ -1132,7 +1209,30 @@ struct UserDefined {
+@@ -1132,7 +1211,31 @@ struct UserDefined {
  #ifndef CURL_DISABLE_WEBSOCKETS
    BIT(ws_raw_mode);
    BIT(ws_no_auto_pong);
@@ -9512,6 +9570,7 @@ index 249331d30b..cc683f0c15 100644
 +  BIT(tls_no_ticket_on_resume);
 +  BIT(tls_retry_firefox);
 +  BIT(retry_unsent_only);
++  BIT(retry_handshake_close);
 +  BIT(conn_check_on_reuse);
 +  BIT(h2_coalesce);
 +  BIT(h2_close_on_read_error);
@@ -11270,7 +11329,7 @@ index fbca4b84b8..894adb38c8 100644
    return CURLE_OK;
  }
 diff --git a/lib/vtls/openssl.c b/lib/vtls/openssl.c
-index 7bb7a8c50e..957652ecb5 100644
+index 7bb7a8c50e..bed58a7bb9 100644
 --- a/lib/vtls/openssl.c
 +++ b/lib/vtls/openssl.c
 @@ -37,6 +37,7 @@
@@ -12429,7 +12488,7 @@ index 7bb7a8c50e..957652ecb5 100644
        }
  
        /* detail is already set to the SSL error above */
-@@ -4295,10 +5217,20 @@ static CURLcode ossl_connect_step2(struct Curl_cfilter *cf,
+@@ -4295,11 +5217,34 @@ static CURLcode ossl_connect_step2(struct Curl_cfilter *cf,
          char extramsg[80] = "";
          int sockerr = SOCKERRNO;
  
@@ -12451,9 +12510,23 @@ index 7bb7a8c50e..957652ecb5 100644
 +              "in connection to %s:%d",
 +              extramsg, SSL_ERROR_to_str(detail),
                connssl->peer.origin->hostname, connssl->peer.origin->port);
++        /* curl-impersonate: the peer closed or reset the connection during
++         * the handshake, without sending an alert. */
++        if(((detail == SSL_ERROR_SYSCALL) ||
++            (detail == SSL_ERROR_ZERO_RETURN)) &&
++           (connssl->peer_closed ||
++            (((octx->io_result == CURLE_RECV_ERROR) ||
++              (octx->io_result == CURLE_SEND_ERROR)) &&
++             ((data->state.os_errno == SOCKECONNRESET)
++#ifdef EPIPE
++              || (data->state.os_errno == EPIPE)
++#endif
++             ))))
++          data->state.handshake_closed = TRUE;
        }
  
-@@ -4310,6 +5242,22 @@ static CURLcode ossl_connect_step2(struct Curl_cfilter *cf,
+       return result;
+@@ -4310,6 +5255,22 @@ static CURLcode ossl_connect_step2(struct Curl_cfilter *cf,
      connssl->connecting_state = ssl_connect_3;
      Curl_ossl_report_handshake(data, octx);
  
@@ -12476,7 +12549,7 @@ index 7bb7a8c50e..957652ecb5 100644
  #if defined(HAVE_SSL_SET1_ECH_CONFIG_LIST) && !defined(HAVE_BORINGSSL_LIKE)
      if(Curl_ssl_ech_enabled(cf)) {
        struct ssl_filter_config *conn_config =
-@@ -4831,8 +5779,14 @@ CURLcode Curl_ossl_check_peer_cert(struct Curl_cfilter *cf,
+@@ -4831,8 +5792,14 @@ CURLcode Curl_ossl_check_peer_cert(struct Curl_cfilter *cf,
    infof(data, "OpenSSL verify result: %lx", (unsigned long)ossl_verify);
  
    verified = (ossl_verify == X509_V_OK);
@@ -12493,7 +12566,7 @@ index 7bb7a8c50e..957652ecb5 100644
  
  #ifdef USE_APPLE_SECTRUST
    if(!verified && conn_config->verifypeer && conn_config->native_ca_store) {
-@@ -5065,6 +6019,16 @@ static CURLcode ossl_connect(struct Curl_cfilter *cf,
+@@ -5065,6 +6032,16 @@ static CURLcode ossl_connect(struct Curl_cfilter *cf,
  
  out:
    if(result == CURLE_AGAIN) {
